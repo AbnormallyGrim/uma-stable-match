@@ -503,8 +503,9 @@ pace = Z × this month's pace + (1 − Z) × last month's pace
 - **Missing months.** With no data this month, the 2nd and 3rd use last month's pace alone, and later days return "not found". With no pace last month, or a failed lookup, this month's is used alone if it has 3 days of data.
 - **Why.** A backtest on real trainers found a pace from 2 or 3 daily gains has a median error of about 31%, against about 22% for the blend. The [scoring crate's README](../scoring/README.md#blended-pace) has the formula.
 
-- **Profile fallback.** A trainer the rankings and club lookups miss (no club, or no gains yet this month) is looked up by their uma.moe profile: their current club's data if it has them, otherwise the pace of their latest finished month (`avg_daily`), with no club. A profile with no usable month is "not found", or "not enough data" if that month had no gains.
-- **Cached for `TRAINER_CACHE_MINUTES`** (10 by default). A found pace, and a "not found" or "not enough data" answer, is reused for that long, so repeat requests don't call uma.moe again. Failed uma.moe requests aren't cached.
+- **Profile fallback.** A trainer the rankings and club lookups miss (no club, or no gains yet this month) is looked up by their uma.moe profile: their current club's data if it has them, otherwise the pace of their latest finished month (`avg_daily`), with no club. A profile with no club and no month history is "no fan data", and a latest month without gains is "not enough data". Only a trainer uma.moe has no profile for is "not found", and an ID that isn't 9 to 12 digits is invalid.
+- **Failed club loads.** If a club the lookup tries fails to load, the lookup carries on. If it then finds nothing, it returns the upstream error rather than "not found" or "no fan data", since the club may have held the trainer.
+- **Cached for `TRAINER_CACHE_MINUTES`** (10 by default). A found pace, and a "not found", "no fan data" or "not enough data" answer, is reused for that long, so repeat requests don't call uma.moe again. Failed uma.moe requests aren't cached.
 - **IDs stay out of logs.** Trainer IDs never appear in log messages or error responses, only in the response to the trainer's own request. Failed lookups log only the HTTP status.
 - **No lookup without results.** Before the first scan has listed the clubs, the endpoint returns `503` without contacting uma.moe.
 
@@ -616,15 +617,25 @@ The [scoring README](../scoring/README.md) explains every value.
 
 #### Errors
 
-Errors come back as `{"error": "..."}`:
+Errors come back as `{"error": "..."}`. Errors about the trainer lookup also have a `code` that stays the same when the message changes, so clients can switch on it:
+
+| Code | Status | When |
+|---|---|---|
+| `invalid_trainer_id` | `400` | `trainer_id` doesn't have 9 to 12 digits |
+| `trainer_unknown` | `404` | uma.moe has no profile for the trainer |
+| `no_fan_data` | `422` | uma.moe has the trainer's profile but no club or fan history for them yet, as for a new account |
+| `not_enough_data` | `422` | The trainer has too little fan data this month to work out a pace |
+| `upstream` | `502` | uma.moe couldn't be reached, or a club the lookup needed failed to load |
+
+All errors:
 
 | Status | When |
 |---|---|
-| `400` | Any of these:<br>• the query string can't be read, for example because a parameter is repeated<br>• neither or both of `trainer_id` and `pace` are given<br>• `trainer_id` isn't a trainer ID<br>• `pace` isn't a number above zero<br>• `balance_weight` isn't a number from 0 to 1<br>• `balance=false` is given with `balance_weight`<br>• `balance`, `include_closed`, `include_full`, `has_discord` or `quick_apply` isn't `true` or `false`<br>• `join_style` names something other than `open`, `approval` and `closed`<br>• `playstyle` isn't a list of codes from 1 to 31<br>• `limit` isn't a positive whole number |
+| `400` | Any of these:<br>• the query string can't be read, for example because a parameter is repeated<br>• neither or both of `trainer_id` and `pace` are given<br>• `trainer_id` isn't a trainer ID (`invalid_trainer_id` when it's a number of the wrong length)<br>• `pace` isn't a number above zero<br>• `balance_weight` isn't a number from 0 to 1<br>• `balance=false` is given with `balance_weight`<br>• `balance`, `include_closed`, `include_full`, `has_discord` or `quick_apply` isn't `true` or `false`<br>• `join_style` names something other than `open`, `approval` and `closed`<br>• `playstyle` isn't a list of codes from 1 to 31<br>• `limit` isn't a positive whole number |
 | `401` | The [human check](#human-check) is on and the token, in the `Authorization: Bearer` header or the cookie, is missing, invalid or expired |
-| `404` | uma.moe doesn't know the trainer, or they aren't in their club's data |
-| `422` | The trainer has too little fan data this month to work out a pace |
-| `502` | uma.moe couldn't be reached for the trainer lookup |
+| `404` | `trainer_unknown` |
+| `422` | `no_fan_data` or `not_enough_data` |
+| `502` | `upstream` |
 | `429` | Too many requests from this visitor. The `Retry-After` header says how many seconds to wait |
 | `503` | The first scan hasn't listed the clubs yet. Try again shortly |
 | `504` | The request took longer than 30 seconds. See [Request timeout](#request-timeout) |

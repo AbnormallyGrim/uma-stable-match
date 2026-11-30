@@ -27,7 +27,12 @@ pub fn applicant_lookup(source: Source, paces: PaceLookup) -> ApplicantLookup {
             };
             let pace = match paces.blended(trainer_id, None).await {
                 Ok(found) => Some(found.pace),
-                Err(PaceError::NotFound | PaceError::NotEnoughData) => None,
+                Err(
+                    PaceError::InvalidId
+                    | PaceError::NotFound
+                    | PaceError::NoFanData
+                    | PaceError::NotEnoughData,
+                ) => None,
                 Err(_) => {
                     tracing::warn!("could not load an applicant's pace for Discord");
                     None

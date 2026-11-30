@@ -304,7 +304,8 @@ async fn unknown_trainer_is_not_found() {
     for _ in 0..2 {
         let (status, body) = get(&state, &by_trainer()).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(body["error"], "trainer not found");
+        assert_eq!(body["error"], "trainer not found on uma.moe");
+        assert_eq!(body["code"], "trainer_unknown");
     }
 }
 
@@ -342,6 +343,7 @@ async fn too_little_data_is_unprocessable() {
         body["error"],
         "not enough fan data this month to work out a pace"
     );
+    assert_eq!(body["code"], "not_enough_data");
 }
 
 #[tokio::test]
@@ -355,6 +357,7 @@ async fn upstream_failures_are_bad_gateway_and_not_cached() {
         let (status, body) = get(&state, &by_trainer()).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY);
         assert_eq!(body["error"], "could not reach uma.moe");
+        assert_eq!(body["code"], "upstream");
     }
 }
 
@@ -392,6 +395,18 @@ async fn rejects_invalid_trainer_queries() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
         assert_eq!(body["error"], message, "{query}");
     }
+}
+
+#[tokio::test]
+async fn a_trainer_id_of_the_wrong_length_is_a_bad_request() {
+    let server = MockServer::start().await;
+    let cache = scanned(&server).await;
+    let state = app(&server, cache, DEFAULT_PACE_TTL);
+
+    let (status, body) = get(&state, "?trainer_id=12345").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "trainer ID must be 9 to 12 digits");
+    assert_eq!(body["code"], "invalid_trainer_id");
 }
 
 const FEBRUARY: Option<(i32, u32)> = Some((2026, 2));
@@ -675,6 +690,28 @@ async fn a_rankings_failure_falls_back() {
 }
 
 #[tokio::test]
+async fn a_ranked_club_that_fails_to_load_is_upstream_not_unknown() {
+    let server = MockServer::start().await;
+    mount_rankings(&server, vec![ranked_in(Some(2))], 1).await;
+    mount_club(&server, 2, ResponseTemplate::new(500), 1).await;
+    mount_trainer(&server, ResponseTemplate::new(404), 1).await;
+
+    let error = lookup(&server).pace(TRAINER, None).await.unwrap_err();
+    assert!(matches!(error, PaceError::Upstream(_)));
+}
+
+#[tokio::test]
+async fn a_ranked_club_that_fails_to_load_still_falls_back() {
+    let server = MockServer::start().await;
+    mount_rankings(&server, vec![ranked_in(Some(7))], 1).await;
+    mount_club(&server, 7, ResponseTemplate::new(500), 1).await;
+    mount_trainer(&server, trainer_club(series(3_000_000)), 1).await;
+
+    let pace = lookup(&server).pace(TRAINER, None).await.unwrap().pace;
+    assert_eq!(pace, 3_000_000.0);
+}
+
+#[tokio::test]
 async fn a_ranked_club_without_the_trainer_falls_back() {
     let server = MockServer::start().await;
     mount_rankings(&server, vec![ranked_in(Some(7))], 1).await;
@@ -912,15 +949,38 @@ async fn a_trainer_without_a_club_uses_their_latest_month() {
 }
 
 #[tokio::test]
-async fn a_profile_without_history_is_not_found() {
+async fn a_profile_without_history_has_no_fan_data() {
     let server = MockServer::start().await;
     let cache = scanned(&server).await;
     mount_trainer(&server, ResponseTemplate::new(404), 1).await;
     mount_profile(&server, profile(Value::Null, json!([]))).await;
     let state = app(&server, cache, DEFAULT_PACE_TTL);
 
-    let (status, _) = get(&state, &by_trainer()).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = get(&state, &by_trainer()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body["error"],
+        "uma.moe has no fan data for this trainer yet"
+    );
+    assert_eq!(body["code"], "no_fan_data");
+}
+
+#[tokio::test]
+async fn a_profile_club_that_fails_to_load_is_bad_gateway() {
+    let server = MockServer::start().await;
+    let cache = scanned(&server).await;
+    mount_trainer(&server, ResponseTemplate::new(404), 1).await;
+    mount_profile(
+        &server,
+        profile(json!({ "circle_id": 2, "name": "Home Club" }), json!([])),
+    )
+    .await;
+    mount_club(&server, 2, ResponseTemplate::new(500), 1).await;
+    let state = app(&server, cache, DEFAULT_PACE_TTL);
+
+    let (status, body) = get(&state, &by_trainer()).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(body["code"], "upstream");
 }
 
 #[tokio::test]

@@ -26,9 +26,15 @@ pub const DEFAULT_PACE_TTL: Duration = Duration::from_secs(10 * 60);
 /// Why a trainer's pace couldn't be found. Messages never include the trainer ID.
 #[derive(Debug, thiserror::Error)]
 pub enum PaceError {
-    /// The source doesn't know the trainer, or they aren't in the club it returned.
-    #[error("trainer not found")]
+    /// The trainer ID doesn't have 9 to 12 digits.
+    #[error("trainer ID must be 9 to 12 digits")]
+    InvalidId,
+    /// The source has no profile for the trainer.
+    #[error("trainer not found on uma.moe")]
     NotFound,
+    /// The source has the trainer's profile, but no club or fan history for them.
+    #[error("uma.moe has no fan data for this trainer yet")]
+    NoFanData,
     /// Fewer than 3 days of data, or no gain this month.
     #[error("not enough fan data this month to work out a pace")]
     NotEnoughData,
@@ -36,6 +42,19 @@ pub enum PaceError {
     /// public message otherwise.
     #[error("{}", upstream_message(.0))]
     Upstream(#[source] SourceError),
+}
+
+impl PaceError {
+    /// Stable code for API responses; see the README.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidId => "invalid_trainer_id",
+            Self::NotFound => "trainer_unknown",
+            Self::NoFanData => "no_fan_data",
+            Self::NotEnoughData => "not_enough_data",
+            Self::Upstream(_) => "upstream",
+        }
+    }
 }
 
 fn upstream_message(error: &SourceError) -> String {
@@ -105,6 +124,9 @@ enum Outcome {
     Pace(TrainerPace),
     NotFound,
     NotEnoughData,
+    InvalidId,
+    /// A profile without a club or fan history.
+    NoFanData,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -127,6 +149,8 @@ impl Outcome {
             Self::Pace(found) => Ok(found),
             Self::NotFound => Err(PaceError::NotFound),
             Self::NotEnoughData => Err(PaceError::NotEnoughData),
+            Self::InvalidId => Err(PaceError::InvalidId),
+            Self::NoFanData => Err(PaceError::NoFanData),
         }
     }
 
@@ -214,7 +238,9 @@ impl PaceLookup {
     ) -> Result<TrainerPace, PaceError> {
         let fans = match self.outcome(viewer_id, None).await? {
             Outcome::Fans(fans) => fans,
-            Outcome::NotFound | Outcome::NotEnoughData if fallback.is_some() => {
+            Outcome::NotFound | Outcome::NoFanData | Outcome::NotEnoughData
+                if fallback.is_some() =>
+            {
                 return self.find(viewer_id, fallback).await;
             }
             other => return other.into_result(),
@@ -316,8 +342,13 @@ impl PaceLookup {
     }
 
     async fn lookup(&self, viewer_id: u64, period: Option<Period>) -> Result<Outcome, PaceError> {
+        // A club that failed to load may hold the trainer, so the lookup can't end in "not found".
+        let mut failed = None;
         let ranked = match self.ranked_club(viewer_id, period).await {
-            Some(circle_id) => self.pace_in_club(circle_id, viewer_id, period).await,
+            Some(circle_id) => {
+                self.pace_in_club(circle_id, viewer_id, period, &mut failed)
+                    .await
+            }
             None => Outcome::NotFound,
         };
         let outcome = if ranked == Outcome::NotFound {
@@ -330,13 +361,19 @@ impl PaceLookup {
             ranked
         };
         let outcome = if outcome == Outcome::NotFound {
-            self.lookup_profile(viewer_id, period).await?
+            self.lookup_profile(viewer_id, period, &mut failed).await?
         } else {
             outcome
         };
-        match period {
-            Some(_) if !outcome.has_pace() => self.seven_day_gains(viewer_id, outcome).await,
-            _ => Ok(outcome),
+        let outcome = match period {
+            Some(_) if !outcome.has_pace() => self.seven_day_gains(viewer_id, outcome).await?,
+            _ => outcome,
+        };
+        match (outcome, failed) {
+            (Outcome::NotFound | Outcome::NoFanData, Some(error)) => {
+                Err(PaceError::Upstream(error))
+            }
+            (outcome, _) => Ok(outcome),
         }
     }
 
@@ -346,16 +383,13 @@ impl PaceLookup {
         &self,
         viewer_id: u64,
         period: Option<Period>,
+        failed: &mut Option<SourceError>,
     ) -> Result<Outcome, PaceError> {
         let profile = match self.source.profile(viewer_id).await {
             Ok(profile) => profile,
+            Err(error) if error.is_not_found() => return Ok(Outcome::NotFound),
             // An ID of the wrong length is rejected before any request is made.
-            Err(error)
-                if error.is_not_found()
-                    || matches!(error, SourceError::UmaMoe(Error::InvalidRequest(_))) =>
-            {
-                return Ok(Outcome::NotFound)
-            }
+            Err(SourceError::UmaMoe(Error::InvalidRequest(_))) => return Ok(Outcome::InvalidId),
             Err(error) => {
                 tracing::warn!(
                     trainer_id = viewer_id,
@@ -368,7 +402,9 @@ impl PaceLookup {
             }
         };
         if let Some(circle) = profile.circle.as_ref().filter(|c| c.circle_id != 0) {
-            let outcome = self.pace_in_club(circle.circle_id, viewer_id, period).await;
+            let outcome = self
+                .pace_in_club(circle.circle_id, viewer_id, period, failed)
+                .await;
             if outcome != Outcome::NotFound {
                 return Ok(outcome);
             }
@@ -398,11 +434,13 @@ impl PaceLookup {
         }
     }
 
+    // A club that fails to load is `NotFound`, and its error is kept in `failed`.
     async fn pace_in_club(
         &self,
         circle_id: u64,
         viewer_id: u64,
         period: Option<Period>,
+        failed: &mut Option<SourceError>,
     ) -> Outcome {
         let result = match &self.details {
             Some(details) if details.period() == period => details
@@ -422,7 +460,7 @@ impl PaceLookup {
                         Some(circle_id),
                     )
                 })
-                .map_err(|error| (error.origin(), error.to_string())),
+                .map_err(|error| failure(&error)),
             _ => {
                 let mut request = CircleRequest::by_circle_id(circle_id);
                 if let Some((year, month)) = period {
@@ -433,18 +471,21 @@ impl PaceLookup {
                     .await
                     .map(|response| pace_from_response(&response, viewer_id))
                     .map(|outcome| with_club(outcome, circle_id))
-                    .map_err(|error| (error.origin(), error.to_string()))
+                    .map_err(|error| failure(&error))
             }
         };
-        result.unwrap_or_else(|(origin, error)| {
+        result.unwrap_or_else(|(log, public)| {
             tracing::warn!(
                 trainer_id = viewer_id,
                 circle_id,
                 month = month_label(period),
-                origin,
-                error,
+                origin = public.origin(),
+                error = log,
                 "trainer club details lookup failed"
             );
+            if !public.is_not_found() {
+                *failed = Some(public);
+            }
             Outcome::NotFound
         })
     }
@@ -511,7 +552,7 @@ fn pace_from_months(profile: &ProfileResponse, period: Option<Period>) -> Outcom
         None => months.max_by_key(|m| (m.year, m.month)),
     };
     match month {
-        None => Outcome::NotFound,
+        None => Outcome::NoFanData,
         Some(month) => match month.avg_daily {
             Some(pace) if pace > 0.0 && month.active_days.unwrap_or(0) > 0 => {
                 Outcome::Pace(TrainerPace {
@@ -536,6 +577,19 @@ fn with_club(outcome: Outcome, circle_id: u64) -> Outcome {
         }),
         other => other,
     }
+}
+
+// A failed club load's text for logs, and an error safe to show visitors.
+fn failure(error: &SourceError) -> (String, SourceError) {
+    let public = if error.is_not_found() {
+        SourceError::NotFound
+    } else {
+        SourceError::Unavailable {
+            origin: error.origin(),
+            message: upstream_message(error),
+        }
+    };
+    (error.to_string(), public)
 }
 
 fn count_pace(source: &'static str, counted: bool) {
