@@ -687,11 +687,12 @@ pub(crate) fn blank_to_none(value: &Option<String>) -> Option<&str> {
 
 pub(crate) fn pace_error(error: PaceError) -> ApiError {
     let status = match error {
+        PaceError::InvalidId => StatusCode::BAD_REQUEST,
         PaceError::NotFound => StatusCode::NOT_FOUND,
-        PaceError::NotEnoughData => StatusCode::UNPROCESSABLE_ENTITY,
+        PaceError::NoFanData | PaceError::NotEnoughData => StatusCode::UNPROCESSABLE_ENTITY,
         PaceError::Upstream(_) => StatusCode::BAD_GATEWAY,
     };
-    ApiError::new(status, error.to_string())
+    ApiError::new(status, error.to_string()).with_code(error.code())
 }
 
 fn parse_number(name: &str, value: &str) -> Result<f64, ApiError> {

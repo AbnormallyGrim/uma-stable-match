@@ -16,7 +16,7 @@ use uma_stable_match_umamoe_client::{ApiKey, Client, ClientConfig, RetryConfig};
 use wiremock::matchers::{path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const TRAINER: u64 = 4242;
+const TRAINER: u64 = 100_004_242;
 const M: f64 = 1_000_000.0;
 
 fn client(server: &MockServer) -> Client {
@@ -244,7 +244,8 @@ async fn an_unknown_trainer_is_not_found() {
 
     let (status, body) = get(&state, &format!("/api/v1/clubs/1?trainer_id={TRAINER}")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["error"], "trainer not found");
+    assert_eq!(body["error"], "trainer not found on uma.moe");
+    assert_eq!(body["code"], "trainer_unknown");
 }
 
 #[tokio::test]

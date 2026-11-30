@@ -69,8 +69,19 @@ fn too_little_or_flat_data_is_not_enough() {
 
 #[test]
 fn errors_do_not_mention_the_trainer() {
-    for error in [PaceError::NotFound, PaceError::NotEnoughData] {
-        assert!(!error.to_string().chars().any(|c| c.is_ascii_digit()));
+    for error in [
+        PaceError::InvalidId,
+        PaceError::NotFound,
+        PaceError::NoFanData,
+        PaceError::NotEnoughData,
+    ] {
+        // Trainer IDs are 9 to 12 digits, so no message holds 3 digits in a row.
+        let message = error.to_string();
+        let longest = message
+            .split(|c: char| !c.is_ascii_digit())
+            .map(str::len)
+            .max();
+        assert!(longest < Some(3), "{message}");
     }
 }
 
