@@ -170,15 +170,15 @@ async fn adds_security_headers_everywhere() {
 async fn csp_allows_only_same_origin_data_images_turnstile_and_strawpoll_frames() {
     assert!(CONTENT_SECURITY.contains("script-src 'self' https://challenges.cloudflare.com;"));
     assert!(CONTENT_SECURITY
-        .contains("frame-src https://challenges.cloudflare.com https://strawpoll.com;"));
+        .contains("frame-src https://challenges.cloudflare.com https://strawpoll.com https://old.strawpoll.com;"));
     assert!(CONTENT_SECURITY
         .contains("connect-src 'self' https://o4512370149097472.ingest.us.sentry.io;"));
     assert!(!CONTENT_SECURITY.contains("unsafe-inline"));
     assert!(!CONTENT_SECURITY.contains("unsafe-eval"));
     assert!(!CONTENT_SECURITY.contains('*'));
     // Cloudflare is only for scripts and frames, so Turnstile's host appears twice, and StrawPoll
-    // (the wishlist page's polls) is only for frames.
-    assert_eq!(CONTENT_SECURITY.matches("strawpoll.com").count(), 1);
+    // (the wishlist page's polls, which redirect to its `old.` subdomain) is only for frames.
+    assert_eq!(CONTENT_SECURITY.matches("strawpoll.com").count(), 2);
     assert_eq!(
         CONTENT_SECURITY
             .matches("challenges.cloudflare.com")
