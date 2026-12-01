@@ -154,9 +154,9 @@ describe('App', () => {
     expect(await screen.findByTestId('result-summary')).toHaveTextContent('7.6M/day');
     expect(screen.getByText('Found 3 clubs.')).toBeInTheDocument();
     expect(recommendationCalls()).toEqual([
-      '/api/v1/recommendations?trainer_id=123456789012&limit=100',
+      '/api/v1/recommendations?trainer_id=123456789012&balance_weight=0.75&limit=100',
     ]);
-    expect(window.location.search).toBe('?trainer_id=123456789012');
+    expect(window.location.search).toBe('?trainer_id=123456789012&balance_weight=0.75');
   });
 
   it('runs a search from the URL on load', async () => {
@@ -166,7 +166,7 @@ describe('App', () => {
     expect(await screen.findByTestId('result-summary')).toHaveTextContent('5.0M/day');
     expect(screen.getByText('Found 1 club.')).toBeInTheDocument();
     expect(recommendationCalls()).toEqual([
-      '/api/v1/recommendations?pace=5000000&join_style=closed&limit=100',
+      '/api/v1/recommendations?pace=5000000&balance_weight=0.75&join_style=closed&limit=100',
     ]);
     expect(screen.getByLabelText('Daily fan gain (millions)')).toHaveValue('5');
   });

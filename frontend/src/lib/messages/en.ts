@@ -328,7 +328,7 @@ export const en = {
     'Your trainer ID is the 9 to 12 digit number on your profile, under Menu → Profile Trainer Card. For daily pace, enter the fans you gain a day in millions, such as 7.6.',
   'tour.balance.title': 'Balance scoring',
   'tour.balance.body':
-    'Turn this on to rank clubs lower when a few members carry everyone else. The slider sets how strongly.',
+    'Ranks clubs lower when a few members carry everyone else. It starts on; the slider sets how strongly, or turn it off.',
   'tour.filters.title': 'Narrow your search',
   'tour.filters.body':
     'Include full clubs to compare against, keep only clubs that mention Discord, or pick one join style or playstyle. Filtering leaves fewer clubs near your pace, so matches can be a little looser.',

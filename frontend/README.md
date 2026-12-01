@@ -214,7 +214,7 @@ The search page opens with a "Find your club" heading and a one-line intro, then
 
 The form sits in a card. The "Search by" switch is at the top, then the field across the card's full width, with the remember switch under it in trainer ID mode. Under a divider the options sit in two columns: balance scoring and the on/off filters on the left, join style and playstyle on the right, with **Find clubs** at the bottom right. Below 720 pixels the options become a single column and the button uses the full width. The tour's "Narrow your search" step highlights both columns, since its filters are on both sides.
 
-The form searches by **trainer ID** or by **daily pace**, with an optional **balance scoring** switch and strength slider (0 to 1, in steps of 0.05), an **include full clubs** switch, **join style** buttons and a **playstyle** dropdown.
+The form searches by **trainer ID** or by **daily pace**, with a **balance scoring** switch and strength slider (0 to 1, in steps of 0.05; on at 0.75 by default), an **include full clubs** switch, **join style** buttons and a **playstyle** dropdown.
 
 - **Join style:** three pill buttons, Open, Approval and Closed, each with an icon. At most one is picked: picking another moves the choice, and picking the same one again clears it. The picked one takes its join style's colour, as on club cards. They're toggle buttons with `aria-pressed` in a labelled group.
 - **Playstyle:** a dropdown of uma.moe's playstyles, with **Any playstyle** selected by default. It's `Dropdown.svelte` rather than a native `<select>`, so the open list matches the site in both themes. It follows the ARIA select-only combobox pattern: focus stays on the button, which announces the highlighted option with `aria-activedescendant`. Arrow keys, Page Up and Down, Home and End move the highlight; Enter, Space or Tab picks it; Escape or a click outside closes the list; typing jumps to the next option starting with those letters.
@@ -226,7 +226,7 @@ The form searches by **trainer ID** or by **daily pace**, with an optional **bal
 |---|---|---|
 | Trainer ID | 9 to 12 digits; spaces and dashes are ignored | `trainer_id` |
 | Daily pace | A positive number of millions, such as `7.6` (a comma works as the decimal point) | `pace`, in fans per day |
-| Balance scoring | Off, or a strength from 0 to 1 | `balance_weight`, only when on |
+| Balance scoring | On at 0.75 by default, a strength from 0 to 1, or off | `balance_weight` when on, `balance=false` when off |
 | Join style | One of open, approval and closed, or none | `join_style`, only when one is picked |
 | Playstyle | One of uma.moe's playstyles, or any | `playstyle`, only when one is picked |
 | Has Discord | On or off | `has_discord=true`, only when on |
@@ -241,7 +241,7 @@ Under the form, `HowToUse.svelte` is a collapsible "How to use" section, closed 
 
 ### Search in the URL
 
-Each search replaces the page URL's query with the same parameters the API uses, such as `?trainer_id=123456789012&balance_weight=0.5`. When the page loads with a valid search in the URL, it fills in the form and runs the search, so searches can be bookmarked and shared. Invalid or missing parameters are ignored. If a search is still running when a new one starts, the older one is cancelled.
+Each search replaces the page URL's query with the same parameters the API uses, such as `?trainer_id=123456789012&balance_weight=0.75`. A search with balance scoring off adds `balance=false`, so a URL without either opens with balance on at the default strength. When the page loads with a valid search in the URL, it fills in the form and runs the search, so searches can be bookmarked and shared. Invalid or missing parameters are ignored. If a search is still running when a new one starts, the older one is cancelled.
 
 ### Remembering the trainer ID
 
