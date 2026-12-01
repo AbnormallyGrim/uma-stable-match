@@ -60,8 +60,16 @@ describe('parsePaceMillions', () => {
 });
 
 describe('validate', () => {
+  it('builds a trainer query with balance on at the default strength', () => {
+    expect(DEFAULT_SEARCH).toMatchObject({ balance: true, balanceWeight: 0.75 });
+    expect(validate(trainer('1234 5678 9012'))).toMatchObject({
+      ok: true,
+      query: { source: { trainerId: '123456789012' }, balanceWeight: 0.75 },
+    });
+  });
+
   it('builds a trainer query without balance', () => {
-    expect(validate(trainer('1234 5678 9012'))).toEqual({
+    expect(validate(trainer('1234 5678 9012', { balance: false }))).toEqual({
       ok: true,
       query: {
         source: { trainerId: '123456789012' },
@@ -134,7 +142,7 @@ describe('URL state', () => {
     if (!result.ok) throw new Error('expected a valid search');
     const params = toUrlParams(result.query);
     expect(params.toString()).toBe(
-      'pace=7600000&join_style=approval&playstyle=12&has_discord=true&quick_apply=true',
+      'pace=7600000&balance_weight=0.75&join_style=approval&playstyle=12&has_discord=true&quick_apply=true',
     );
     expect(fromUrlParams(params)).toEqual(pace('7.6', filters));
   });
@@ -152,11 +160,18 @@ describe('URL state', () => {
   });
 
   it('round-trips full clubs', () => {
-    const result = validate(pace('7.6', { includeFull: true }));
+    const result = validate(pace('7.6', { balance: false, includeFull: true }));
     if (!result.ok) throw new Error('expected a valid search');
     const params = toUrlParams(result.query);
-    expect(params.toString()).toBe('pace=7600000&include_full=true');
-    expect(fromUrlParams(params)).toEqual(pace('7.6', { includeFull: true }));
+    expect(params.toString()).toBe('pace=7600000&balance=false&include_full=true');
+    expect(fromUrlParams(params)).toEqual(pace('7.6', { balance: false, includeFull: true }));
+  });
+
+  it('opens links without balance parameters with balance on', () => {
+    expect(fromUrlParams(new URLSearchParams('pace=1000000'))).toMatchObject({
+      balance: true,
+      balanceWeight: 0.75,
+    });
   });
 
   it('ignores missing or invalid searches', () => {
@@ -171,7 +186,8 @@ describe('URL state', () => {
       balanceWeight: 1,
     });
     expect(fromUrlParams(new URLSearchParams('pace=1000000&balance_weight=x'))).toMatchObject({
-      balance: false,
+      balance: true,
+      balanceWeight: 0.75,
     });
   });
 });

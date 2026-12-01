@@ -27,7 +27,7 @@ describe('SearchForm', () => {
     expect(onsearch).toHaveBeenCalledWith(
       {
         source: { trainerId: '123456789012' },
-        balanceWeight: null,
+        balanceWeight: 0.75,
         joinStyle: null,
         playstyle: null,
         hasDiscord: false,
@@ -69,15 +69,16 @@ describe('SearchForm', () => {
   it('only enables the strength slider with balance scoring on', async () => {
     const onsearch = setup({ trainerId: '123456789' });
     const slider = screen.getByLabelText(/Balance strength/);
-    expect(slider).toBeDisabled();
-
-    await fireEvent.click(screen.getByLabelText('Balance scoring'));
     expect(slider).toBeEnabled();
     await fireEvent.input(slider, { target: { value: '0.8' } });
     expect(screen.getByText('Balance strength: 0.80')).toBeInTheDocument();
-
     await submit();
     expect(onsearch.mock.lastCall?.[0]).toMatchObject({ balanceWeight: 0.8 });
+
+    await fireEvent.click(screen.getByLabelText('Balance scoring'));
+    expect(slider).toBeDisabled();
+    await submit();
+    expect(onsearch.mock.lastCall?.[0]).toMatchObject({ balanceWeight: null });
   });
 
   it('passes one join style and the remember choice', async () => {
@@ -141,7 +142,7 @@ describe('SearchForm', () => {
 
   it('shows balance scoring and full clubs as switches', () => {
     setup();
-    expect(screen.getByRole('switch', { name: 'Balance scoring' })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Balance scoring' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Include full clubs' })).not.toBeChecked();
   });
 

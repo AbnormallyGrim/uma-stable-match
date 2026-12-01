@@ -36,15 +36,15 @@ export interface SearchErrors {
 export type Validation =
   { ok: true; query: RecommendationQuery } | { ok: false; errors: SearchErrors };
 
-/** Slider position when balance scoring is first turned on; matches the server's default. */
-export const DEFAULT_BALANCE_WEIGHT = 0.5;
+/** Balance strength a new search starts with. The API's own default for `balance=true` is 0.5. */
+export const DEFAULT_BALANCE_WEIGHT = 0.75;
 
-/** An empty trainer ID search with balance scoring off. */
+/** An empty trainer ID search with balance scoring on. */
 export const DEFAULT_SEARCH: SearchState = {
   mode: 'trainer',
   trainerId: '',
   paceMillions: '',
-  balance: false,
+  balance: true,
   balanceWeight: DEFAULT_BALANCE_WEIGHT,
   joinStyle: null,
   playstyle: null,
@@ -114,7 +114,7 @@ export function validate(state: SearchState): Validation {
   return { ok: true, query: { source: { pace }, ...options } };
 }
 
-/** Page URL parameters for a search, named like the API's. */
+/** Page URL parameters for a search, named like the API's. Balance turned off is `balance=false`. */
 export function toUrlParams(query: RecommendationQuery): URLSearchParams {
   const params = new URLSearchParams();
   if ('trainerId' in query.source) {
@@ -124,21 +124,24 @@ export function toUrlParams(query: RecommendationQuery): URLSearchParams {
   }
   if (query.balanceWeight != null) {
     params.set('balance_weight', String(query.balanceWeight));
+  } else {
+    params.set('balance', 'false');
   }
   setFilterParams(params, query);
   return params;
 }
 
-/** Restores a search from page URL parameters. `null` if there's no valid search. */
+/** Restores a search from page URL parameters. `null` if there's no valid search. Balance is on unless `balance=false`. */
 export function fromUrlParams(params: URLSearchParams): SearchState | null {
   const trainerId = params.get('trainer_id');
   const pace = params.get('pace');
   const weight = params.get('balance_weight');
-  const parsedWeight = weight === null ? null : Number(weight);
-  const balance = parsedWeight !== null && Number.isFinite(parsedWeight);
+  const parsedWeight = weight === null ? NaN : Number(weight);
   const shared = {
-    balance,
-    balanceWeight: balance ? clampWeight(parsedWeight) : DEFAULT_BALANCE_WEIGHT,
+    balance: params.get('balance') !== 'false',
+    balanceWeight: Number.isFinite(parsedWeight)
+      ? clampWeight(parsedWeight)
+      : DEFAULT_BALANCE_WEIGHT,
     joinStyle: JOIN_STYLES.find((style) => style === params.get('join_style')) ?? null,
     playstyle: playstyleFrom(params.get('playstyle')),
     hasDiscord: params.get('has_discord') === 'true',
