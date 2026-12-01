@@ -511,7 +511,7 @@ pub(crate) fn without_trainer(club: &Club, trainer_id: u64) -> Club {
 
 // Every cached club in the pool, the uncached shortlisted clubs current in Redis, and up to
 // `fetch_budget` of the rest from uma.moe, nearest first. The other misses are queued for the
-// background loader.
+// background loader. A serve-only instance takes every club in Redis and fetches none.
 #[tracing::instrument(
     name = "load clubs",
     skip_all,
@@ -563,7 +563,12 @@ async fn load_clubs(
         .copied()
         .filter(|id| !loaded.contains_key(id))
         .collect();
-    let (fetch, later) = misses.split_at(settings.fetch_budget.min(misses.len()));
+    // A serve-only instance leaves the misses to the instance that refreshes.
+    let (fetch, later) = if details.serves_stored() {
+        (&[][..], &[][..])
+    } else {
+        misses.split_at(settings.fetch_budget.min(misses.len()))
+    };
     let mut fetches = JoinSet::new();
     for &circle_id in fetch {
         let details = details.clone();

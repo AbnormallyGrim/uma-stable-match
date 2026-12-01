@@ -135,6 +135,7 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
             refresh,
             refresher: true,
             scan: config.scan,
+            serve_stored: config.serve_only,
         },
         shared,
     );

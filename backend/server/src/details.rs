@@ -51,6 +51,9 @@ pub struct DetailConfig {
     pub refresher: bool,
     /// The scan window whose clubs are refreshed. Names the shared schedule.
     pub scan: ScanConfig,
+    /// Whether a club in the shared cache is served whatever its age, leaving refreshes to another
+    /// instance. For serve-only instances.
+    pub serve_stored: bool,
 }
 
 impl Default for DetailConfig {
@@ -61,6 +64,7 @@ impl Default for DetailConfig {
             refresh: RefreshConfig::default(),
             refresher: false,
             scan: ScanConfig::default(),
+            serve_stored: false,
         }
     }
 }
@@ -87,6 +91,7 @@ struct Inner {
     timing: RefreshConfig,
     scan: ScanConfig,
     refreshing: Option<Arc<Refreshing>>,
+    serve_stored: bool,
 }
 
 #[derive(Clone)]
@@ -239,6 +244,7 @@ impl ClubDetails {
                 }),
                 shared,
                 sender,
+                serve_stored: config.serve_stored,
             }),
         };
         let loader = BackgroundLoader {
@@ -250,7 +256,8 @@ impl ClubDetails {
 
     /// A club's details, fetched in the given lane if they aren't cached. Concurrent calls for one
     /// club share a single fetch. Failed fetches aren't cached. A shared copy past its next refresh
-    /// is fetched again, but still served if that fetch fails.
+    /// is fetched again, but still served if that fetch fails, or straight away with
+    /// [`DetailConfig::serve_stored`].
     pub async fn get(
         &self,
         circle_id: u64,
@@ -281,6 +288,12 @@ impl ClubDetails {
                         record_median(inner, &stored.club, circle_id, period).await;
                         return Ok(Entry::from(stored));
                     }
+                    Some(mut stored) if inner.serve_stored => {
+                        count_detail("redis");
+                        record_median(inner, &stored.club, circle_id, period).await;
+                        stored.due_ms = Some(recheck_at(inner, utc_now()));
+                        return Ok(Entry::from(stored));
+                    }
                     stale => stale,
                 };
                 match fetch(inner, circle_id, period, priority).await {
@@ -291,7 +304,7 @@ impl ClubDetails {
                         };
                         count_detail("stale");
                         record_median(inner, &stored.club, circle_id, period).await;
-                        stored.due_ms = Some((utc_now() + inner.timing.retry).timestamp_millis());
+                        stored.due_ms = Some(recheck_at(inner, utc_now()));
                         Ok(Entry::from(stored))
                     }
                 }
@@ -332,6 +345,12 @@ impl ClubDetails {
     /// Whether this cache has a refresher.
     pub fn refreshes(&self) -> bool {
         self.inner.refreshing.is_some()
+    }
+
+    /// Whether searches leave clubs missing from the caches to another instance instead of
+    /// fetching them. See [`DetailConfig::serve_stored`].
+    pub fn serves_stored(&self) -> bool {
+        self.inner.serve_stored
     }
 
     /// When a scheduled club is next refreshed.
@@ -439,9 +458,13 @@ impl ClubDetails {
         let mut clubs = Vec::new();
         let mut medians = Vec::new();
         for (&circle_id, stored) in ids.iter().zip(found) {
-            let Some(stored) = stored.filter(|s| s.is_current(now)) else {
+            let Some(mut stored) = stored.filter(|s| inner.serve_stored || s.is_current(now))
+            else {
                 continue;
             };
+            if !stored.is_current(now) {
+                stored.due_ms = Some(recheck_at(inner, now));
+            }
             count_detail("redis");
             if let Some(median) =
                 club_median(&stored.club).filter(|_| is_listed_month(inner, &stored.club))
@@ -736,6 +759,11 @@ fn tier(inner: &Inner, circle_id: u64) -> Option<Tier> {
     } else {
         None
     }
+}
+
+// When a due copy served from the shared cache leaves memory, so a newer one is read.
+fn recheck_at(inner: &Inner, now: DateTime<Utc>) -> i64 {
+    (now + inner.timing.retry).timestamp_millis()
 }
 
 fn count_detail(source: &'static str) {
