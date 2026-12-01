@@ -890,6 +890,35 @@ async fn the_last_copy_in_redis_is_served_when_uma_moe_fails() {
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
 
+#[tokio::test]
+async fn a_serve_only_instance_serves_a_club_past_its_next_refresh_without_fetching() {
+    let Some(first_shared) = redis().await else {
+        return;
+    };
+    let server = MockServer::start().await;
+    let id = unique_id();
+    Mock::given(path("/api/v4/circles"))
+        .and(query_param("circle_id", id.to_string()))
+        .respond_with(updated(id, "Stored", "2026-03-19T15:00:00Z"))
+        .mount(&server)
+        .await;
+    let (first, _a) = ClubDetails::with_shared(client(&server), pool(id), every(50), first_shared);
+    let serving = DetailConfig {
+        serve_stored: true,
+        ..every(50)
+    };
+    let (second, _b) =
+        ClubDetails::with_shared(client(&server), pool(id), serving, redis().await.unwrap());
+
+    first.get(id, Priority::Interactive).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        second.get(id, Priority::Interactive).await.unwrap().name,
+        "Stored"
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
 fn refreshing(server: &MockServer, scan: ScanConfig, shared: SharedCache) -> ClubDetails {
     let config = DetailConfig {
         refresher: true,
@@ -1175,6 +1204,85 @@ async fn a_restarted_instance_scores_clubs_from_redis_without_fetching_them() {
     );
     assert_eq!(restarted.queued(), 0);
     assert_eq!(calls(&server, "/api/v4/circles", None).await, 3);
+}
+
+#[tokio::test]
+async fn a_serve_only_search_scores_due_clubs_from_redis_and_fetches_no_others() {
+    let Some(first_shared) = redis().await else {
+        return;
+    };
+    let server = MockServer::start().await;
+    let ids = [unique_id(), unique_id(), unique_id()];
+    Mock::given(path("/api/v4/circles/list"))
+        .respond_with(listed_clubs(&[
+            (ids[0], 10_000_000),
+            (ids[1], 20_000_000),
+            (ids[2], 30_000_000),
+        ]))
+        .mount(&server)
+        .await;
+    mount_details(&server, &ids).await;
+    let config = scan_config();
+    // Due 50 ms after loading, as if the refreshing instance had fallen behind.
+    let refreshed = DetailConfig {
+        refresher: true,
+        scan: config,
+        ..every(50)
+    };
+    let (first, _a) = ClubDetails::with_shared(
+        client(&server),
+        SharedPool::default(),
+        refreshed,
+        first_shared,
+    );
+    scan(&client(&server), &first, &config).await.unwrap();
+    for id in &ids[..2] {
+        first.get(*id, Priority::Interactive).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let serving = DetailConfig {
+        refresher: true,
+        scan: config,
+        serve_stored: true,
+        ..DetailConfig::default()
+    };
+    let (serving, _) = ClubDetails::with_shared(
+        client(&server),
+        SharedPool::default(),
+        serving,
+        redis().await.unwrap(),
+    );
+    scan(&client(&server), &serving, &config).await.unwrap();
+    let state = AppState {
+        cache: Cache::new(),
+        details: serving.clone(),
+        matching: MatchSettings {
+            shortlist_size: 3,
+            fetch_budget: 10,
+        },
+        paces: PaceLookup::new(client(&server), DEFAULT_PACE_TTL),
+        limits: RateLimits::new(10_000, 10_000, false),
+        human: Default::default(),
+    };
+    let response = router(state)
+        .oneshot(
+            Request::get("/api/v1/recommendations?pace=500")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+    assert_eq!(
+        body["coverage"],
+        json!({ "considered": 3, "shortlisted": 3, "scored": 2, "pending": 1 })
+    );
+    assert_eq!(serving.queued(), 0);
+    assert_eq!(calls(&server, "/api/v4/circles", None).await, 2);
 }
 
 // Loads three clubs on one instance, then scans on a restarted one whose listing was updated at
