@@ -29,6 +29,9 @@ export const ja: Catalog = {
   'releases.change.improved': '改善',
   'releases.change.fixed': '修正',
 
+  'releases.outage.title': '最近の障害によるサークル検索の問題を修正',
+  'releases.outage.body':
+    'サークル検索とサークルページが通常どおりご利用いただけるようになりました。ご不便をおかけしましたことをお詫び申し上げます。また、ご辛抱いただきありがとうございました。',
   'releases.quickApply.title': 'かんたん応募でサークルに応募',
   'releases.quickApply.body':
     'Discordでサインインすると、ボットのあるサークルにワンクリックで応募でき、応募状況は「サークル申請」ページで確認できます。',
