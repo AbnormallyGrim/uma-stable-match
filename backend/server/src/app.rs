@@ -148,7 +148,7 @@ async fn health() -> Json<Value> {
     Json(json!({ "status": "ok" }))
 }
 
-/// Serves `GET /status`: the full scan, pool, cache and refresh state. Serve it only on a private
+/// Serves `GET /status`: the full scan, pool and cache state. Serve it only on a private
 /// address, as [`metrics_router`](crate::metrics_router) does.
 pub fn status_router(state: AppState) -> Router {
     Router::new()
@@ -158,7 +158,6 @@ pub fn status_router(state: AppState) -> Router {
 
 async fn full_status(State(state): State<AppState>) -> Json<Value> {
     let status = state.cache.status();
-    let refresh = state.details.refresh_status().await;
     let (pool_clubs, exact_medians, calibration) = {
         let pool = state
             .details
@@ -195,23 +194,6 @@ async fn full_status(State(state): State<AppState>) -> Json<Value> {
         },
         "details": {
             "cached": state.details.cached_clubs(),
-            "queued": state.details.queued(),
-        },
-        "refresh": {
-            "scheduled": refresh.scheduled,
-            "loaded": refresh.loaded,
-            "due": refresh.due,
-            "oldest_due_at": refresh.oldest_due.map(|due| timestamp(due.into())),
-            "full": {
-                "scheduled": refresh.full.scheduled,
-                "loaded": refresh.full.loaded,
-                "due": refresh.full.due,
-            },
-            "lower": {
-                "scheduled": refresh.lower.scheduled,
-                "loaded": refresh.lower.loaded,
-                "due": refresh.lower.due,
-            },
         },
         "last_error": status.last_error.as_ref().map(last_error),
     }))

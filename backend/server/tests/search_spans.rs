@@ -1,6 +1,8 @@
 //! Spans for a search. Kept in its own test binary, as tracing's scoped capture can miss spans when
 //! other tests in the same binary trace at the same time. All data is made up.
 
+mod common;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,7 +10,6 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
-use tokio::sync::watch;
 use tower::ServiceExt;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -16,11 +17,11 @@ use tracing::Subscriber;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
 use uma_stable_match_server::{
-    app, run_scheduler, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceLookup,
-    RateLimits, ScanConfig, SharedPool, DEFAULT_PACE_TTL,
+    app, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceLookup, RateLimits,
+    ScanConfig, SharedPool, DEFAULT_PACE_TTL,
 };
 use uma_stable_match_umamoe_client::{
-    ApiKey, Client, ClientConfig, ListCirclesRequest, RetryConfig,
+    ApiKey, Client, ClientConfig, RankingsMonthlyRequest, RetryConfig,
 };
 use wiremock::matchers::{path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -68,10 +69,7 @@ async fn scanned() -> (AppState, Client) {
     let server = MockServer::start().await;
     let clubs = [detail(1, 4_500_000), detail(2, 5_500_000)];
     let listed: Vec<Value> = clubs.iter().map(|d| d["circle"].clone()).collect();
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "circles": listed })))
-        .mount(&server)
-        .await;
+    let listing = json!(listed);
     Mock::given(path("/api/v4/rankings/monthly"))
         .and(query_param("query", TRAINER.to_string()))
         .respond_with(
@@ -93,25 +91,14 @@ async fn scanned() -> (AppState, Client) {
 
     let client = client(server.uri());
     let cache = Cache::new();
-    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()).0;
-    let (stop, stopped) = watch::channel(false);
-    let handle = tokio::spawn(run_scheduler(
-        client.clone(),
-        details.clone(),
-        ScanConfig::default(),
-        Some(Duration::from_secs(3600)),
-        cache.clone(),
-        stopped,
-    ));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while cache.snapshot().is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("scan did not finish");
-    stop.send(true).unwrap();
-    handle.await.unwrap();
+    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default());
+    common::load_listing(
+        &details,
+        &cache,
+        listing.as_array().unwrap(),
+        &ScanConfig::default(),
+    )
+    .await;
     let state = AppState {
         cache,
         details,
@@ -262,7 +249,7 @@ async fn work_outside_a_request_starts_no_trace() {
     let (_, client) = scanned().await;
     let (spans, guard) = capture();
     client
-        .list_circles(&ListCirclesRequest::default())
+        .rankings_monthly(&RankingsMonthlyRequest::for_viewer(TRAINER))
         .await
         .unwrap();
     drop(guard);

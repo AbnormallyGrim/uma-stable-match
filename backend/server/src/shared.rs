@@ -3,20 +3,21 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
+
 use hmac::{Hmac, KeyInit, Mac};
 use redis::aio::ConnectionManager;
 use redis::{AsyncCommands, Cmd, FromRedisValue, Script, ScriptInvocation};
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use tokio::time::timeout;
 use tracing::{Instrument, Span};
+use uma_stable_match_umamoe_client::Circle;
 
-use crate::pool::Period;
-use crate::refresher::StoredTtl;
+use crate::pool::{game_month, Period};
 use crate::scanner::ScanConfig;
 use crate::traces::in_trace;
 
@@ -25,8 +26,6 @@ const MIN_SECRET_LEN: usize = 32;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const OP_TIMEOUT: Duration = Duration::from_millis(500);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(5);
-const SCAN_LEASE: Duration = Duration::from_secs(60);
-const RANK_SLOTS: u64 = 1 << 21;
 
 /// A `redis://` or `rediss://` URL. `Debug` output hides it, since it can hold a password.
 #[derive(Clone, PartialEq, Eq)]
@@ -151,10 +150,6 @@ impl RedisBackend {
                 None
             }
         }
-    }
-
-    async fn query<T: FromRedisValue>(&self, cmd: &Cmd, limit: Duration) -> Option<T> {
-        self.query_as("schedule", cmd, limit).await
     }
 
     async fn query_as<T: FromRedisValue>(
@@ -389,6 +384,24 @@ impl SharedCache {
         }
     }
 
+    /// Deletes a value. Failures are ignored.
+    pub async fn delete(&self, key: &str) {
+        let Backend::Redis(redis) = &self.backend else {
+            return;
+        };
+        let mut conn = redis.conn.clone();
+        let started = Instant::now();
+        let reply = timeout(OP_TIMEOUT, conn.del::<_, ()>(key))
+            .instrument(redis_span("del"))
+            .await;
+        observe("del", started);
+        match reply {
+            Ok(Ok(())) => redis.up(),
+            Ok(Err(error)) => redis.down(&kind(&error)),
+            Err(_) => redis.down("timed out"),
+        }
+    }
+
     /// Records clubs' exact medians for a game month (`YYYY-MM`), keeping them for `ttl` after the
     /// last write. Failures are ignored.
     pub(crate) async fn store_medians(&self, month: &str, medians: &[(u64, f64)], ttl: Duration) {
@@ -466,34 +479,19 @@ impl SharedCache {
             .collect()
     }
 
-    /// Decides in one Redis script whether this instance scans, waits, or loads a published scan.
-    pub(crate) async fn scan_turn(&self, config: &ScanConfig, may_lead: bool) -> ScanTurn {
+    /// Whether a scan is published and current, or one is still being made.
+    pub(crate) async fn scan_turn(&self, config: &ScanConfig) -> ScanTurn {
         let Backend::Redis(redis) = &self.backend else {
-            return ScanTurn::Alone;
+            return ScanTurn::Unavailable;
         };
         let keys = ScanKeys::new(config);
-        let token = format!("{:016x}{:016x}", fastrand::u64(..), fastrand::u64(..));
         let script = Script::new(TURN_SCRIPT);
         let mut invocation = script.prepare_invoke();
-        invocation
-            .key(&keys.fresh)
-            .key(&keys.lock)
-            .key(&keys.progress_id)
-            .arg(&token)
-            .arg(millis(SCAN_LEASE))
-            .arg(if may_lead { "1" } else { "0" });
+        invocation.key(&keys.fresh).key(&keys.progress_id);
         let Some(reply) = redis.invoke::<Vec<String>>(&invocation, OP_TIMEOUT).await else {
-            return ScanTurn::Alone;
+            return ScanTurn::Unavailable;
         };
         match reply.as_slice() {
-            [state, progress] if state == "lead" => ScanTurn::Lead {
-                lease: ScanLease {
-                    redis: redis.clone(),
-                    keys,
-                    token,
-                },
-                progress: non_empty(progress),
-            },
             [state, ttl, id] if state == "fresh" => ScanTurn::Fresh {
                 id: id.clone(),
                 remaining: Duration::from_millis(ttl.parse().unwrap_or(0)),
@@ -505,349 +503,106 @@ impl SharedCache {
         }
     }
 
-    pub(crate) fn schedules(&self, config: &ScanConfig) -> Option<[SharedSchedule; 3]> {
-        let Backend::Redis(redis) = &self.backend else {
-            return None;
-        };
-        let keys = ScanKeys::new(config);
-        let schedule = |key: String| SharedSchedule {
-            redis: redis.clone(),
-            key,
-            lease: keys.refresher.clone(),
-        };
-        let full = format!("{}-full", keys.schedule);
-        let lower = format!("{}-lower", keys.schedule);
-        Some([
-            schedule(keys.schedule.clone()),
-            schedule(full),
-            schedule(lower),
-        ])
-    }
-
     /// The club list saved by the scan in progress for this scan window.
-    pub(crate) async fn scan_in_progress<T: DeserializeOwned>(
-        &self,
-        config: &ScanConfig,
-    ) -> Option<T> {
+    pub(crate) async fn scan_in_progress(&self, config: &ScanConfig) -> Option<ScanInProgress> {
         self.get_within(&ScanKeys::new(config).progress, SNAPSHOT_TIMEOUT)
             .await
     }
 
-    pub(crate) async fn published_scan<T: DeserializeOwned>(
-        &self,
-        config: &ScanConfig,
-    ) -> Option<T> {
+    /// The scan last published for this scan window.
+    pub(crate) async fn published_scan(&self, config: &ScanConfig) -> Option<PublishedScan> {
         self.get_within(&ScanKeys::new(config).latest, SNAPSHOT_TIMEOUT)
             .await
     }
 }
 
-/// What an instance does when a scan is due.
+/// Where the published scan stands, for an instance that follows it.
 pub(crate) enum ScanTurn {
-    /// No Redis, or it didn't answer: scan without sharing.
-    Alone,
-    /// This instance holds the scan lock: scan, or resume the saved scan named by `progress`, then
-    /// publish.
-    Lead {
-        lease: ScanLease,
-        progress: Option<String>,
-    },
-    /// Another instance is scanning: check again shortly. `progress` names its saved club list
-    /// once it has one.
+    /// No Redis, or it didn't answer: keep the current pool.
+    Unavailable,
+    /// A scan is being made: check again shortly. `progress` names its saved club list once it
+    /// has one.
     Wait { progress: Option<String> },
-    /// A scan was published less than an interval ago: load it if it's new.
+    /// A scan was published and is current for `remaining`: load it if `id` is new.
     Fresh { id: String, remaining: Duration },
 }
 
-/// The scan lock, held until published or released, or until it lapses without renewal.
-pub(crate) struct ScanLease {
-    redis: RedisBackend,
-    keys: ScanKeys,
-    token: String,
+/// A scan's outcome as published under [`ScanKeys::latest`]: the listed clubs, or a message
+/// that's safe to show visitors.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublishedScan {
+    /// The listed clubs, or why the scan failed.
+    pub outcome: Result<Vec<Circle>, String>,
 }
 
-impl ScanLease {
-    pub(crate) const RENEW_EVERY: Duration = Duration::from_secs(SCAN_LEASE.as_secs() / 3);
+/// The club list of a scan still being made, saved under [`ScanKeys::progress`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanInProgress {
+    /// When the clubs were listed, in Unix milliseconds.
+    pub listed_at_ms: u64,
+    /// When the scan started, in Unix milliseconds; 0 for the listing time.
+    #[serde(default)]
+    pub started_at_ms: u64,
+    /// The listed clubs.
+    pub rows: Vec<Circle>,
+}
 
-    pub(crate) fn id(&self) -> &str {
-        &self.token
-    }
-
-    pub(crate) async fn renew(&self) {
-        let script = Script::new(RENEW_SCRIPT);
-        let mut invocation = script.prepare_invoke();
-        invocation
-            .key(&self.keys.lock)
-            .arg(&self.token)
-            .arg(millis(SCAN_LEASE));
-        if self.redis.invoke::<i64>(&invocation, OP_TIMEOUT).await == Some(0) {
-            tracing::warn!("lost the scan lease; another instance may scan too");
+impl ScanInProgress {
+    /// A scan that started at `started` and listed `rows` at `at`.
+    pub fn new(rows: Vec<Circle>, started: SystemTime, at: SystemTime) -> Self {
+        Self {
+            listed_at_ms: unix_millis(at),
+            started_at_ms: unix_millis(started),
+            rows,
         }
     }
 
-    /// Saves the scan's club list so a restarted or replacement instance can resume it, for
-    /// `keep_for`. Does nothing once another instance holds the lock.
-    pub(crate) async fn save_progress<T: Serialize>(&self, value: &T, keep_for: Duration) {
-        let Ok(bytes) = serde_json::to_vec(value) else {
-            return;
+    /// When the scan started.
+    pub fn started(&self) -> SystemTime {
+        let millis = match self.started_at_ms {
+            0 => self.listed_at_ms,
+            started => started,
         };
-        let script = Script::new(PROGRESS_SCRIPT);
-        let mut invocation = script.prepare_invoke();
-        invocation
-            .key(&self.keys.lock)
-            .key(&self.keys.progress)
-            .key(&self.keys.progress_id)
-            .arg(&self.token)
-            .arg(bytes)
-            .arg(millis(keep_for));
-        self.redis
-            .invoke::<i64>(&invocation, SNAPSHOT_TIMEOUT)
-            .await;
+        UNIX_EPOCH + Duration::from_millis(millis)
     }
 
-    /// Stores `value` for two intervals, marks it current for one, clears the saved scan in
-    /// progress, and releases the lock.
-    pub(crate) async fn publish<T: Serialize>(self, value: &T, fresh_for: Duration) {
-        let Ok(bytes) = serde_json::to_vec(value) else {
-            self.release().await;
-            return;
+    /// Whether the list is less than `interval` old and from the same game month as `now`.
+    pub fn is_current(&self, now: SystemTime, interval: Duration) -> bool {
+        let listed = UNIX_EPOCH + Duration::from_millis(self.listed_at_ms);
+        let Ok(age) = now.duration_since(listed) else {
+            return false;
         };
-        let script = Script::new(PUBLISH_SCRIPT);
-        let mut invocation = script.prepare_invoke();
-        invocation
-            .key(&self.keys.latest)
-            .key(&self.keys.fresh)
-            .key(&self.keys.lock)
-            .key(&self.keys.progress)
-            .key(&self.keys.progress_id)
-            .arg(bytes)
-            .arg(millis(fresh_for * 2))
-            .arg(&self.token)
-            .arg(millis(fresh_for));
-        self.redis
-            .invoke::<i64>(&invocation, SNAPSHOT_TIMEOUT)
-            .await;
-    }
-
-    pub(crate) async fn release(self) {
-        let script = Script::new(RELEASE_SCRIPT);
-        let mut invocation = script.prepare_invoke();
-        invocation.key(&self.keys.lock).arg(&self.token);
-        self.redis.invoke::<i64>(&invocation, OP_TIMEOUT).await;
+        age < interval
+            && game_month(DateTime::<Utc>::from(listed)) == game_month(DateTime::<Utc>::from(now))
     }
 }
 
-pub(crate) struct SharedSchedule {
-    redis: RedisBackend,
-    key: String,
-    lease: String,
-}
-
-impl SharedSchedule {
-    pub(crate) async fn replace(
-        &self,
-        clubs: Vec<(u64, u32)>,
-        keep: impl Fn(u64) -> bool,
-        now: DateTime<Utc>,
-    ) {
-        let mut members = redis::cmd("ZRANGE");
-        members.arg(&self.key).arg(0).arg(-1);
-        let Some(members) = self
-            .redis
-            .query::<Vec<String>>(&members, SNAPSHOT_TIMEOUT)
-            .await
-        else {
-            return;
-        };
-        let dropped: Vec<&String> = members
-            .iter()
-            .filter(|m| m.parse().map_or(true, |id| !keep(id)))
-            .collect();
-        if !dropped.is_empty() {
-            let mut remove = redis::cmd("ZREM");
-            remove.arg(&self.key).arg(dropped);
-            self.redis.query::<i64>(&remove, SNAPSHOT_TIMEOUT).await;
-        }
-        if clubs.is_empty() {
-            return;
-        }
-        let script = Script::new(SCHEDULE_SCRIPT);
-        let mut invocation = script.prepare_invoke();
-        invocation
-            .key(&self.key)
-            .arg(now.timestamp().max(0))
-            .arg(RANK_SLOTS);
-        for (circle_id, rank) in clubs {
-            invocation.arg(circle_id).arg(rank_slot(rank));
-        }
-        self.redis
-            .invoke::<i64>(&invocation, SNAPSHOT_TIMEOUT)
-            .await;
-    }
-
-    pub(crate) async fn insert_new(&self, circle_id: u64, rank: u32, due: DateTime<Utc>) -> bool {
-        let mut add = redis::cmd("ZADD");
-        add.arg(&self.key)
-            .arg("NX")
-            .arg(score(due, rank))
-            .arg(circle_id);
-        self.redis.query::<i64>(&add, OP_TIMEOUT).await == Some(1)
-    }
-
-    pub(crate) async fn reschedule(&self, circle_id: u64, due: DateTime<Utc>) {
-        let script = Script::new(RESCHEDULE_SCRIPT);
-        let mut invocation = script.prepare_invoke();
-        invocation
-            .key(&self.key)
-            .arg(circle_id)
-            .arg(due_seconds(due))
-            .arg(RANK_SLOTS);
-        self.redis.invoke::<i64>(&invocation, OP_TIMEOUT).await;
-    }
-
-    pub(crate) async fn next(&self) -> Option<(DateTime<Utc>, u32, u64)> {
-        let mut first = redis::cmd("ZRANGE");
-        first.arg(&self.key).arg(0).arg(0).arg("WITHSCORES");
-        let reply = self
-            .redis
-            .query::<Vec<(String, f64)>>(&first, OP_TIMEOUT)
-            .await?;
-        let (member, score) = reply.into_iter().next()?;
-        let (due, rank) = decode(score);
-        Some((due, rank, member.parse().ok()?))
-    }
-
-    pub(crate) async fn due_at(&self, circle_id: u64) -> Option<DateTime<Utc>> {
-        let mut get = redis::cmd("ZSCORE");
-        get.arg(&self.key).arg(circle_id);
-        let score = self.redis.query::<Option<f64>>(&get, OP_TIMEOUT).await??;
-        Some(decode(score).0)
-    }
-
-    pub(crate) async fn len(&self) -> usize {
-        let mut count = redis::cmd("ZCARD");
-        count.arg(&self.key);
-        self.redis
-            .query::<usize>(&count, OP_TIMEOUT)
-            .await
-            .unwrap_or(0)
-    }
-
-    pub(crate) async fn coverage(
-        &self,
-        period: Option<Period>,
-        now: DateTime<Utc>,
-    ) -> Option<(usize, usize, usize, Option<StoredTtl>)> {
-        let script = Script::new(COVERAGE_SCRIPT);
-        let mut invocation = script.prepare_invoke();
-        invocation
-            .key(&self.key)
-            .arg(format!("{KEY_PREFIX}:club:"))
-            .arg(format!(":{}", period_part(period)))
-            .arg(due_by(now));
-        let reply = self
-            .redis
-            .invoke::<Vec<i64>>(&invocation, SNAPSHOT_TIMEOUT)
-            .await?;
-        let count = |n: i64| usize::try_from(n).unwrap_or(0);
-        let ms = |n: i64| Duration::from_millis(u64::try_from(n).unwrap_or(0));
-        match reply.as_slice() {
-            &[scheduled, loaded, due, expiring, shortest, total] => {
-                let ttl = (expiring > 0).then(|| StoredTtl {
-                    shortest: ms(shortest),
-                    average: ms(total / expiring),
-                });
-                Some((count(scheduled), count(loaded), count(due), ttl))
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) async fn lease(&self) -> Option<RefreshLease> {
-        let token = format!("{:016x}{:016x}", fastrand::u64(..), fastrand::u64(..));
-        let mut take = redis::cmd("SET");
-        take.arg(&self.lease)
-            .arg(&token)
-            .arg("NX")
-            .arg("PX")
-            .arg(millis(SCAN_LEASE));
-        self.redis
-            .query::<Option<String>>(&take, OP_TIMEOUT)
-            .await??;
-        Some(RefreshLease {
-            redis: self.redis.clone(),
-            key: self.lease.clone(),
-            token,
-        })
-    }
-}
-
-pub(crate) struct RefreshLease {
-    redis: RedisBackend,
-    key: String,
-    token: String,
-}
-
-impl RefreshLease {
-    pub(crate) const RENEW_EVERY: Duration = ScanLease::RENEW_EVERY;
-
-    pub(crate) async fn renew(&self) -> bool {
-        let script = Script::new(RENEW_SCRIPT);
-        let mut invocation = script.prepare_invoke();
-        invocation
-            .key(&self.key)
-            .arg(&self.token)
-            .arg(millis(SCAN_LEASE));
-        self.redis.invoke::<i64>(&invocation, OP_TIMEOUT).await == Some(1)
-    }
-}
-
-fn due_seconds(due: DateTime<Utc>) -> u64 {
-    u64::try_from(due.timestamp_millis().max(0))
+fn unix_millis(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
-        .div_ceil(1000)
 }
 
-fn due_by(now: DateTime<Utc>) -> u64 {
-    let seconds = u64::try_from(now.timestamp().max(0)).unwrap_or(0);
-    seconds * RANK_SLOTS + RANK_SLOTS - 1
-}
-
-fn rank_slot(rank: u32) -> u64 {
-    u64::from(rank).min(RANK_SLOTS - 1)
-}
-
-pub(crate) fn score(due: DateTime<Utc>, rank: u32) -> u64 {
-    due_seconds(due) * RANK_SLOTS + rank_slot(rank)
-}
-
-pub(crate) fn decode(score: f64) -> (DateTime<Utc>, u32) {
-    let score = score as u64;
-    let due = i64::try_from(score / RANK_SLOTS).unwrap_or(i64::MAX);
-    let rank = u32::try_from(score % RANK_SLOTS).unwrap_or(u32::MAX);
-    let rank = if u64::from(rank) == RANK_SLOTS - 1 {
-        u32::MAX
-    } else {
-        rank
-    };
-    (
-        DateTime::from_timestamp(due, 0).unwrap_or(DateTime::<Utc>::MAX_UTC),
-        rank,
-    )
-}
-
-struct ScanKeys {
-    lock: String,
-    fresh: String,
-    latest: String,
-    progress: String,
-    progress_id: String,
-    schedule: String,
-    refresher: String,
+/// Shared-cache keys for a scan window's published scan. See the crate README.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanKeys {
+    /// Prefix of every key for this scan window.
+    pub base: String,
+    /// Held by the instance making the scan.
+    pub lock: String,
+    /// The current scan's ID, until the next scan is due.
+    pub fresh: String,
+    /// The last published [`PublishedScan`].
+    pub latest: String,
+    /// The [`ScanInProgress`] of the scan being made.
+    pub progress: String,
+    /// The ID of the scan in progress.
+    pub progress_id: String,
 }
 
 impl ScanKeys {
-    fn new(config: &ScanConfig) -> Self {
+    /// The keys for `config`'s scan window.
+    pub fn new(config: &ScanConfig) -> Self {
         let mut base = format!(
             "{KEY_PREFIX}:scan:{}-{}-{}",
             config.rank_from, config.rank_to, config.max_details
@@ -861,8 +616,7 @@ impl ScanKeys {
             latest: format!("{base}:latest"),
             progress: format!("{base}:progress"),
             progress_id: format!("{base}:progress-id"),
-            schedule: format!("{base}:schedule"),
-            refresher: format!("{base}:refresher"),
+            base,
         }
     }
 }
@@ -872,78 +626,7 @@ local ttl = redis.call('PTTL', KEYS[1])
 if ttl > 0 then
   return {'fresh', tostring(ttl), redis.call('GET', KEYS[1])}
 end
-local progress = redis.call('GET', KEYS[3]) or ''
-if ARGV[3] == '1' and redis.call('SET', KEYS[2], ARGV[1], 'NX', 'PX', ARGV[2]) then
-  return {'lead', progress}
-end
-return {'wait', progress}
-";
-
-const PROGRESS_SCRIPT: &str = r"
-if redis.call('GET', KEYS[1]) ~= ARGV[1] then
-  return 0
-end
-redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
-redis.call('SET', KEYS[3], ARGV[1], 'PX', ARGV[3])
-return 1
-";
-
-const RENEW_SCRIPT: &str = r"
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
-end
-return 0
-";
-
-const PUBLISH_SCRIPT: &str = r"
-redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
-redis.call('SET', KEYS[2], ARGV[3], 'PX', ARGV[4])
-if redis.call('GET', KEYS[3]) == ARGV[3] then
-  redis.call('DEL', KEYS[3])
-end
-redis.call('DEL', KEYS[4], KEYS[5])
-return 1
-";
-
-const RELEASE_SCRIPT: &str = r"
-if redis.call('GET', KEYS[1]) == ARGV[1] then
-  return redis.call('DEL', KEYS[1])
-end
-return 0
-";
-
-const SCHEDULE_SCRIPT: &str = r"
-local slots = tonumber(ARGV[2])
-for i = 3, #ARGV, 2 do
-  local due = tonumber(ARGV[1])
-  local old = redis.call('ZSCORE', KEYS[1], ARGV[i])
-  if old then
-    due = math.floor(tonumber(old) / slots)
-  end
-  local score = due * slots + tonumber(ARGV[i + 1])
-  redis.call('ZADD', KEYS[1], string.format('%.0f', score), ARGV[i])
-end
-return 1
-";
-
-const COVERAGE_SCRIPT: &str = r"
-local ids = redis.call('ZRANGE', KEYS[1], 0, -1)
-local loaded, expiring, shortest, total = 0, 0, -1, 0
-for _, id in ipairs(ids) do
-  local ttl = redis.call('PTTL', ARGV[1] .. id .. ARGV[2])
-  if ttl ~= -2 then
-    loaded = loaded + 1
-  end
-  if ttl >= 0 then
-    expiring = expiring + 1
-    total = total + ttl
-    if shortest < 0 or ttl < shortest then
-      shortest = ttl
-    end
-  end
-end
-local due = redis.call('ZCOUNT', KEYS[1], '-inf', ARGV[3])
-return {#ids, loaded, due, expiring, shortest, total}
+return {'wait', redis.call('GET', KEYS[2]) or ''}
 ";
 
 const MEDIANS_SCRIPT: &str = r"
@@ -951,18 +634,6 @@ for i = 2, #ARGV, 2 do
   redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1])
 end
 redis.call('PEXPIRE', KEYS[1], ARGV[1])
-return 1
-";
-
-const RESCHEDULE_SCRIPT: &str = r"
-local old = redis.call('ZSCORE', KEYS[1], ARGV[1])
-if not old then
-  return 0
-end
-local slots = tonumber(ARGV[3])
-local rank = tonumber(old) % slots
-local score = tonumber(ARGV[2]) * slots + rank
-redis.call('ZADD', KEYS[1], 'XX', string.format('%.0f', score), ARGV[1])
 return 1
 ";
 

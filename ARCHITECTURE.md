@@ -1,6 +1,6 @@
 # Architecture
 
-Uma Stable Match is one Rust server and one web page. The server scans uma.moe on a schedule, keeps club data in memory, and scores clubs for each visitor's pace with a standalone scoring crate. This page shows how the parts fit together; each part's README has the details.
+Uma Stable Match is one Rust server and one web page. The server serves the club lists and club details it finds in Redis, keeps club data in memory, and scores clubs for each visitor's pace with a standalone scoring crate. This page shows how the parts fit together; each part's README has the details.
 
 ```mermaid
 flowchart TB
@@ -18,10 +18,9 @@ flowchart TB
             scoring[[backend/scoring crate<br/>pace, fit and balance]]
         end
         subgraph shared [Background]
-            scanner[Scheduler and scanner]
+            follower[follow_scans<br/>loads published scans]
             pool[ClubPool<br/>estimates, calibration and shortlist]
-            details[ClubDetails<br/>detail cache and background loader]
-            refresher[Refresher<br/>daily refresh schedule]
+            details[ClubDetails<br/>detail cache]
         end
     end
 
@@ -30,7 +29,7 @@ flowchart TB
     end
 
     umamoe[(uma.moe API v4)]
-    redis[(Redis, optional)]
+    redis[(Redis)]
 
     visitor --> ui
     ui -- "/api/v1/*" --> router
@@ -39,23 +38,19 @@ flowchart TB
     recs -- "shortlist" --> pool
     recs -- "load clubs" --> details
     recs -- "score" --> scoring
-    scanner -- "new pool each scan" --> pool
-    scanner -- "schedule" --> refresher
-    refresher -- "refresh" --> details
+    follower -- "new pool each scan" --> pool
     details -- "exact medians" --> pool
     paces -- "interactive" --> api
-    details -- "interactive or background" --> api
-    scanner -- "list clubs" --> api
+    details -- "a visitor's own club" --> api
     api --> umamoe
+    follower -. "published scan" .-> redis
     paces -. "shared paces" .-> redis
-    details -. "shared club details" .-> redis
-    scanner -. "scan lock and published scan" .-> redis
-    refresher -. "schedule and lease" .-> redis
+    details -. "stored club details" .-> redis
 ```
 
-The scanner fills the pool in the background, and the refresher keeps the detail cache current. A visitor's request reads both, fetches a few missing clubs if it must, and scores everything it has. The server also serves the built web page, so one process runs the whole tool.
+The server builds its pool from each scan published in Redis, and reads the club details stored there. A visitor's search reads both and scores everything stored; it never fetches clubs from uma.moe. The server also serves the built web page, so one process runs the whole tool.
 
-The scanner, club details and trainer lookups read uma.moe through a `ClubSource`, and the server starts through `run(config, source)`, so the same server can run with another data source. See [Data source](backend/server/README.md#data-source) in the server README.
+Club details and trainer lookups read uma.moe through a `ClubSource`, and the server starts through `run(config, source)`, so the same server can run with another data source. See [Data source](backend/server/README.md#data-source) in the server README.
 
 ## Project layout
 
@@ -64,7 +59,7 @@ backend/
   scoring/         Club scoring (no network or storage dependencies)
   umamoe-client/   uma.moe API client
   discord/         Discord REST client, interactions endpoint, sign-in and club links, for club applications
-  server/          API server, scheduled club scanner and cache
+  server/          API server, scan follower and cache
 frontend/          Web interface (Svelte + TypeScript)
 observability/     Prometheus config and Grafana dashboards for local metrics
 site/              Project website, served by the server at umastable.com, with a Markdown copy for agents
@@ -83,16 +78,14 @@ The scoring crate has no network or storage code: club and member data go in, sc
 
 ## How club data is loaded
 
-Once at start-up, then 30 minutes after each of uma.moe's daily updates (15:00 UTC), the scanner runs. If uma.moe hasn't updated yet, it tries again an hour later. `SCAN_INTERVAL_MINUTES` replaces this with a fixed interval. The scanner:
+Redis holds each scan's published club list and the stored club details, in the format the [Redis contract](backend/server/README.md#redis-contract) describes. The server, with `follow_scans`:
 
-1. Lists clubs ranked `SCAN_RANK_FROM` to `SCAN_RANK_TO` (80 to 900) from uma.moe, 100 per page. With `SCAN_LOWER_RANK_TO` set, it carries on below the window until clubs have no fans this month, and keeps lower-range clubs only while they're still gaining fans.
-2. Builds a new **club pool** from the list rows alone. Archived and unscorable clubs are left out; closed and full clubs stay, so each request can include them. Joinable, full and lower-range clubs go on separate refresh schedules. Each club gets a pace estimate from its monthly points.
-3. Copies in the previous pool's exact medians, if it's for the same game month, and those of clubs still in the detail cache, then swaps the new pool in. With Redis, clubs still without one take the month's medians stored there, so a restarted instance starts with them.
-4. Picks up to `SCAN_MAX_DETAILS` joinable clubs (200), best rank first, and as many full clubs. Today's pool (about 150 clubs) fits whole. It hands them to the **refresher**.
+1. Waits for a published scan for its scan window (`SCAN_RANK_FROM` to `SCAN_RANK_TO`, 80 to 900, and the lower range with `SCAN_LOWER_RANK_TO`). While a scan is still in progress, the server builds a provisional pool from its saved club list.
+2. Builds a new **club pool** from the list rows alone. Archived and unscorable clubs are left out; closed and full clubs stay, so each request can include them. Each club gets a pace estimate from its monthly points.
+3. Copies in the previous pool's exact medians, if it's for the same game month, and those of clubs still in the detail cache, then swaps the new pool in. Clubs still without one take the month's medians stored in Redis, so a restarted instance starts with them.
+4. Waits until the published scan stops being current, then loads the next one.
 
-The refresher loads each club's member data in the background lane, then refreshes it once a day, 30 minutes after uma.moe's daily update (15:00 UTC), best rank first. Clubs ranked below 5,000 refresh at half speed. Full clubs have their own schedule, which the refresher only works on when no joinable club is due, always at half speed. Clubs below the window, with `SCAN_LOWER_RANK_TO`, come last, at half speed, and are refreshed every three days. A failed refresh is retried after 5 minutes, and the old data is served meanwhile. Clubs that searches load join the schedule too. `DETAIL_CACHE_MINUTES` replaces the daily timing with a fixed interval.
-
-The private `/status`, on the metrics address, reports the running scan's phase and how many clubs it has listed and loaded. Requests are answered from step 3 on, even during the first scan; until the details catch up, they score the clubs loaded so far and report the rest as still loading. Every club whose details load gives the pool its **exact median**, and the pool recalibrates its estimates for the rest. A failed list request keeps the previous pool and results. With Redis, one instance scans for all of them; see [Caches](#caches).
+Club details are read from memory, then from Redis, as searches need them. Every stored club gives the pool its **exact median**, and the pool recalibrates its estimates for the rest. A failed published scan keeps the previous pool and results. The private `/status`, on the metrics address, reports whether the server is waiting for a scan. See [Following scans](backend/server/README.md#following-scans).
 
 ## How a request is answered
 
@@ -100,8 +93,8 @@ The private `/status`, on the metrics address, reports the running scan's phase 
 
 1. **Pace:** taken from the request, or worked out from the trainer's fans in their club, found through uma.moe's monthly rankings, and cached for `TRAINER_CACHE_MINUTES`.
 2. **Shortlist:** the `SHORTLIST_SIZE` clubs (120) whose estimated median is nearest 0.85 × the pace.
-3. **Load:** the clubs nearest the pace, twice the shortlist, are read from memory or Redis. Up to `REQUEST_FETCH_BUDGET` (10) uncached shortlisted clubs are fetched in the **interactive lane** while the visitor waits; the rest are queued for the background loader.
-4. **Score:** only those clubs are scored with the scoring crate, so a search costs the same however large the pool is. Clubs further away rarely fit well, so once the cache is warm results nearly always match scoring every club. Large pools need a larger shortlist for that; see the [server README](backend/server/README.md#choosing-clubs). The trainer's own club is left out.
+3. **Load:** the clubs nearest the pace, twice the shortlist, are read from memory or Redis. Nothing is fetched; shortlisted clubs missing from Redis count as still loading.
+4. **Score:** only those clubs are scored with the scoring crate, so a search costs the same however large the pool is. Clubs further away rarely fit well, so once they're stored, results nearly always match scoring every club. Large pools need a larger shortlist for that; see the [server README](backend/server/README.md#choosing-clubs). The trainer's own club is left out.
 5. **Own club:** for a trainer lookup, their club is scored separately as if they were joining it, without their own member row.
 6. **Respond:** ranked clubs, the trainer's own club, `coverage` (considered, shortlisted, scored, still loading) and the data's `month`.
 
@@ -111,32 +104,30 @@ The private `/status`, on the metrics address, reports the running scan's phase 
 
 ## Caches
 
-The server keeps everything in memory. Without Redis, restarting it starts with an empty cache and a fresh scan. With Redis, a restarted server loads the current published scan, the refresh schedule and the cached clubs from Redis instead. The bundled Redis keeps its data on disk, so they also survive a Redis restart.
+The server keeps what it reads in memory. A restarted server loads the current published scan and the stored clubs from Redis. The bundled Redis keeps its data on disk, so they also survive a Redis restart.
 
-| What                        | Key                           | Kept for                                                                                | Where                        |
-| --------------------------- | ----------------------------- | --------------------------------------------------------------------------------------- | ---------------------------- |
-| Last scan result and error  | –                             | Until the next scan                                                                     | `cache.rs`                   |
-| Club pool                   | Club ID                       | Until the next scan                                                                     | `pool.rs`                    |
-| Club details                | Club ID and month             | Until refreshed. With Redis, in memory until due for refresh, and in Redis a day longer | `details.rs`, `refresher.rs` |
-| Trainer paces               | Trainer ID and month          | `TRAINER_CACHE_MINUTES` (10)                                                            | `pace.rs`                    |
-| Last month's paces (priors) | Trainer or club ID, per month | One month in memory. With Redis, 14 days                                                | `priors.rs`                  |
-| Rate limits                 | Visitor IP                    | Per-minute quotas                                                                       | `limits.rs`                  |
+| What                        | Key                           | Kept for                                                   | Where        |
+| --------------------------- | ----------------------------- | ---------------------------------------------------------- | ------------ |
+| Last scan result and error  | –                             | Until the next scan                                        | `cache.rs`   |
+| Club pool                   | Club ID                       | Until the next scan                                        | `pool.rs`    |
+| Club details                | Club ID and month             | In memory until due for refresh, and in Redis a day longer | `details.rs` |
+| Trainer paces               | Trainer ID and month          | `TRAINER_CACHE_MINUTES` (10)                               | `pace.rs`    |
+| Last month's paces (priors) | Trainer or club ID, per month | One month in memory. With Redis, 14 days                   | `priors.rs`  |
+| Rate limits                 | Visitor IP                    | Per-minute quotas                                          | `limits.rs`  |
 
-Concurrent requests for the same club share one fetch, and failed fetches aren't cached.
+Concurrent lookups of the same club share one fetch, and failed fetches aren't cached.
 
-With `REDIS_URL` set, club details and trainer paces also go to Redis, as a second layer shared by every instance: a local miss checks Redis before uma.moe. Looked-up trainer IDs are replaced by a keyed hash, so Redis never holds them. Scans are shared too: one instance takes a lock in Redis, scans, and publishes the listed clubs, and the others build their pool from them. The refresh schedules (joinable, full and lower-range clubs) are sorted sets in Redis, and one instance at a time, holding a lease, refreshes. The club list is saved as soon as it's listed, so after a restart or crash the next instance resumes the scan instead of listing again. If Redis stops answering, each instance carries on with its own cache and scans. Rate limits are still per instance. See the [server README](backend/server/README.md#shared-cache).
+Redis is shared by every server instance: a local miss checks Redis before uma.moe. Looked-up trainer IDs are replaced by a keyed hash, so Redis never holds them. If Redis stops answering, each instance keeps its current pool and its own cache. Rate limits are per instance. See the [server README](backend/server/README.md#shared-cache).
 
 ## Talking to uma.moe
 
 All calls go through the uma.moe client:
 
 - **Spacing:** at least 500 ms between calls, shared by every caller.
-- **Priority lanes:** visitors' requests use the interactive lane and always go before queued background work.
+- **Priority lanes:** visitors' requests use the interactive lane.
 - **Retries:** 429, 500, 502, 503 and 504 responses, timeouts and connection failures are retried with backoff, respecting the full `Retry-After`.
 - **Backing off:** a 429 pauses every call until `Retry-After` has passed and halves the sending rate; quiet periods bring it back gradually. Visitors' requests give up on pauses over 30 seconds instead of holding the page, and each 429 is logged with its `Retry-After`. See the [client README](backend/umamoe-client/README.md#backing-off).
 - **Identification:** the `X-API-Key` header and a `uma-stable-match/<version>` User-Agent.
-
-With the defaults, a scan makes about 160 calls (9 list pages and about 150 club details). Request volume grows with the number of distinct trainers looked up, not with visitors, because club data is shared.
 
 ## Game months
 

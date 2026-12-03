@@ -22,11 +22,11 @@ use crate::details::{ClubDetails, DetailConfig, SharedPool};
 use crate::discord_clubs::club_lookup;
 use crate::limits::{limit_discord, RateLimits};
 use crate::pace::PaceLookup;
-use crate::refresher::RefreshConfig;
-use crate::scheduler::{follow_scans, run_scheduler};
+use crate::scheduler::follow_scans;
 use crate::shared::{SharedCache, SharedCacheError};
 use crate::source::Source;
 use crate::telemetry::{install_metrics, metrics_router};
+use crate::timing::RefreshConfig;
 use crate::trainers::trainer_lookup;
 
 /// Why the server couldn't start or stopped with an error.
@@ -65,8 +65,9 @@ pub enum RunError {
     Serve(#[source] io::Error),
 }
 
-/// Serves the API, and the frontend if configured, with club data from `source`, until Ctrl-C or
-/// SIGTERM. Logging and trace export are the caller's to set up and shut down.
+/// Serves the API, and the frontend if configured, until Ctrl-C or SIGTERM. Clubs come from the
+/// scans and club details stored in Redis; `source` answers trainer lookups and a
+/// visitor's own club. Logging and trace export are the caller's to set up and shut down.
 pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunError> {
     let source = source.into();
     let profile_source = source.clone();
@@ -90,7 +91,10 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
             tracing::info!("using Redis as a shared cache");
             shared
         }
-        _ => SharedCache::none(),
+        _ => {
+            tracing::warn!("REDIS_URL isn't set, so there are no clubs to serve");
+            SharedCache::none()
+        }
     };
 
     let listener = TcpListener::bind(config.bind_addr)
@@ -121,48 +125,27 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
         config.discord_requests_per_minute,
         config.discord_sign_ins_per_hour,
     );
-    let window = u64::from(config.scan.rank_to - config.scan.rank_from + 1);
     let refresh = RefreshConfig {
         every: config.detail_cache,
         ..RefreshConfig::default()
     };
-    let (details, loader) = ClubDetails::with_shared(
+    let details = ClubDetails::with_shared(
         &source,
         SharedPool::default(),
         DetailConfig {
             max_bytes: u64::from(config.detail_cache_mb) * 1024 * 1024,
-            queue_size: window as usize,
             refresh,
-            refresher: true,
             scan: config.scan,
-            serve_stored: config.serve_only,
         },
         shared,
     );
-    tokio::spawn(loader.run());
-    // A serve-only instance leaves scans and refreshes to another one, through Redis.
-    let scheduler = if config.serve_only {
-        tracing::info!("serve-only: scans and refreshes are left to another instance");
-        tokio::spawn(follow_scans(
-            details.clone(),
-            config.scan,
-            config.scan_interval,
-            cache.clone(),
-            stopped,
-        ))
-    } else {
-        if let Some(refresher) = details.refresher() {
-            tokio::spawn(refresher.run());
-        }
-        tokio::spawn(run_scheduler(
-            source,
-            details.clone(),
-            config.scan,
-            config.scan_interval,
-            cache.clone(),
-            stopped,
-        ))
-    };
+    let scheduler = tokio::spawn(follow_scans(
+        details.clone(),
+        config.scan,
+        config.scan_interval,
+        cache.clone(),
+        stopped,
+    ));
 
     if let Some(dir) = &config.frontend_dir {
         tracing::info!("serving the frontend from {}", dir.display());

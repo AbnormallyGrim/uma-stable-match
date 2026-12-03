@@ -1,6 +1,8 @@
 //! Metrics tests. They share one global recorder, so counts add up across tests. All data is made
 //! up.
 
+mod common;
+
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -13,12 +15,12 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 use uma_stable_match_server::{
-    app, install_metrics, metrics_router, record_background, scan, AppState, Cache, ClubDetails,
+    app, install_metrics, metrics_router, record_background, AppState, Cache, ClubDetails,
     DetailConfig, KeySecret, MatchSettings, PaceLookup, RateLimits, RedisUrl, ScanConfig,
     SharedCache, SharedPool, DEFAULT_PACE_TTL,
 };
 use uma_stable_match_umamoe_client::{
-    ApiKey, Client, ClientConfig, ListCirclesRequest, Priority, RetryConfig,
+    ApiKey, CircleRequest, Client, ClientConfig, Priority, RetryConfig,
 };
 use wiremock::matchers::{path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -47,7 +49,7 @@ fn state() -> AppState {
     let client = client("http://127.0.0.1:9".into());
     AppState {
         cache: Cache::new(),
-        details: ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()).0,
+        details: ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()),
         matching: MatchSettings::default(),
         human: Default::default(),
         paces: PaceLookup::new(client, DEFAULT_PACE_TTL),
@@ -124,18 +126,23 @@ async fn requests_are_counted_by_route_and_status() {
 async fn umamoe_calls_are_counted_by_status_including_retries() {
     let handle = handle();
     let server = MockServer::start().await;
-    Mock::given(path("/api/v4/circles/list"))
+    Mock::given(path("/api/v4/circles"))
+        .and(query_param("circle_id", "900000101"))
         .respond_with(ResponseTemplate::new(503))
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "circles": [] })))
+    Mock::given(path("/api/v4/circles"))
+        .and(query_param("circle_id", "900000101"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "circle": { "circle_id": 900000101 },
+            "members": [],
+        })))
         .mount(&server)
         .await;
 
     client(server.uri())
-        .list_circles(&ListCirclesRequest::default())
+        .circle(&CircleRequest::by_circle_id(900000101))
         .await
         .unwrap();
 
@@ -145,7 +152,7 @@ async fn umamoe_calls_are_counted_by_status_including_retries() {
             &rendered,
             "umamoe_requests_total",
             &[
-                r#"endpoint="/api/v4/circles/list""#,
+                r#"endpoint="/api/v4/circles""#,
                 r#"lane="interactive""#,
                 &format!(r#"status="{status}""#),
             ]
@@ -168,11 +175,6 @@ async fn the_metrics_route_reports_the_pool_and_caches() {
         "pool_clubs",
         "pool_calibration_factor",
         "detail_cache_clubs",
-        "detail_queue_clubs",
-        "refresh_scheduled_clubs",
-        "refresh_loaded_clubs",
-        "refresh_due_clubs",
-        "refresh_overdue_seconds",
     ] {
         assert!(
             rendered.lines().any(|l| l.starts_with(&format!("{name} "))),
@@ -187,14 +189,7 @@ async fn background_values_can_be_recorded_without_the_metrics_route() {
     let state = state();
     record_background(&state.details, &state.cache).await;
     let rendered = handle.render();
-    for name in [
-        "detail_cache_clubs",
-        "detail_cache_bytes",
-        "detail_queue_clubs",
-        "refresh_scheduled_clubs",
-        "refresh_loaded_clubs",
-        "refresh_overdue_seconds",
-    ] {
+    for name in ["detail_cache_clubs", "detail_cache_bytes"] {
         assert!(
             rendered.lines().any(|l| l.starts_with(&format!("{name} "))),
             "missing {name}"
@@ -218,7 +213,6 @@ async fn the_metrics_address_also_serves_the_full_status() {
         "last_error",
         "pool",
         "details",
-        "refresh",
     ] {
         assert!(status.get(key).is_some(), "missing {key}");
     }
@@ -241,7 +235,7 @@ async fn club_details_are_counted_by_source() {
         .respond_with(ResponseTemplate::new(500))
         .mount(&server)
         .await;
-    let (details, _loader) = ClubDetails::new(
+    let details = ClubDetails::new(
         client(server.uri()),
         SharedPool::default(),
         DetailConfig::default(),
@@ -379,10 +373,6 @@ async fn searches_record_how_deep_they_go() {
         "monthly_point": 20_000_000,
         "last_updated": "2026-03-19T15:00:00Z",
     });
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "circles": [circle] })))
-        .mount(&server)
-        .await;
     Mock::given(path("/api/v4/circles"))
         .and(query_param("circle_id", "900000401"))
         .respond_with(
@@ -392,14 +382,16 @@ async fn searches_record_how_deep_they_go() {
         .mount(&server)
         .await;
     let client = client(server.uri());
-    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()).0;
+    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default());
     let config = ScanConfig {
         rank_from: 1,
         rank_to: 10_000,
         ..ScanConfig::default()
     };
-    scan(&client, &details, &config).await.unwrap();
+    let cache = Cache::new();
+    common::load_listing(&details, &cache, &[circle], &config).await;
     let state = AppState {
+        cache,
         details,
         paces: PaceLookup::new(client, DEFAULT_PACE_TTL),
         ..state()

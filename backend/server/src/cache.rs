@@ -119,13 +119,15 @@ impl Cache {
         }
     }
 
-    pub(crate) fn start_progress(&self, phase: ScanPhase, started_at: Option<SystemTime>) {
+    /// Starts tracking a scan's progress in `phase`.
+    pub fn start_progress(&self, phase: ScanPhase, started_at: Option<SystemTime>) {
         let progress = ScanProgress::new(phase, started_at);
         record(Some(&progress));
         self.write().progress = Some(progress);
     }
 
-    pub(crate) fn update_progress(&self, change: impl FnOnce(&mut ScanProgress)) {
+    /// Updates the scan in progress, if any.
+    pub fn update_progress(&self, change: impl FnOnce(&mut ScanProgress)) {
         let mut state = self.write();
         if let Some(progress) = state.progress.as_mut() {
             change(progress);
@@ -133,7 +135,8 @@ impl Cache {
         }
     }
 
-    pub(crate) fn begin_scan(&self) -> bool {
+    /// Marks a scan as running. Returns `false` if one already is.
+    pub fn begin_scan(&self) -> bool {
         let mut state = self.write();
         if state.scanning {
             return false;
@@ -142,7 +145,8 @@ impl Cache {
         true
     }
 
-    pub(crate) fn finish_scan(&self, result: Result<Scan, ScanError>, at: SystemTime) {
+    /// Ends the running scan with its result, keeping the last results if it failed.
+    pub fn finish_scan(&self, result: Result<Scan, ScanError>, at: SystemTime) {
         let mut state = self.write();
         state.scanning = false;
         state.progress = None;
@@ -167,7 +171,8 @@ impl Cache {
         }
     }
 
-    pub(crate) fn cancel_scan(&self) {
+    /// Ends the running scan without a result.
+    pub fn cancel_scan(&self) {
         let mut state = self.write();
         state.scanning = false;
         state.progress = None;

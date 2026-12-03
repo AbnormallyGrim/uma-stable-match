@@ -78,6 +78,7 @@ fn scan_keys_depend_on_the_scan_window() {
     assert_eq!(keys.latest, "usm:v1:scan:80-900-200:latest");
     assert_eq!(keys.progress, "usm:v1:scan:80-900-200:progress");
     assert_eq!(keys.progress_id, "usm:v1:scan:80-900-200:progress-id");
+    assert_eq!(keys.base, "usm:v1:scan:80-900-200");
     let other = ScanKeys::new(&ScanConfig {
         rank_to: 500,
         ..ScanConfig::default()
@@ -86,49 +87,13 @@ fn scan_keys_depend_on_the_scan_window() {
 }
 
 #[tokio::test]
-async fn without_redis_every_instance_scans_alone() {
+async fn without_redis_there_is_no_published_scan() {
     let cache = SharedCache::none();
     assert!(matches!(
-        cache.scan_turn(&ScanConfig::default(), true).await,
-        ScanTurn::Alone
+        cache.scan_turn(&ScanConfig::default()).await,
+        ScanTurn::Unavailable
     ));
-    assert_eq!(
-        cache.published_scan::<u32>(&ScanConfig::default()).await,
-        None
-    );
-}
-
-fn utc(text: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(text).unwrap().into()
-}
-
-#[test]
-fn schedule_scores_hold_the_due_time_and_rank() {
-    let due = utc("2026-03-19T15:30:00Z");
-    assert_eq!(decode(score(due, 42) as f64), (due, 42));
-    assert_eq!(decode(score(due, u32::MAX) as f64), (due, u32::MAX));
-}
-
-#[test]
-fn schedule_scores_order_by_due_time_then_rank() {
-    let due = utc("2026-03-19T15:30:00Z");
-    let later = utc("2026-03-19T15:30:01Z");
-    assert!(score(due, 1) < score(due, 2));
-    assert!(score(due, u32::MAX) < score(later, 1));
-}
-
-#[test]
-fn schedule_scores_round_due_times_up_to_the_second() {
-    let due = utc("2026-03-19T15:30:00.250Z");
-    assert_eq!(decode(score(due, 7) as f64).0, utc("2026-03-19T15:30:01Z"));
-}
-
-#[test]
-fn schedule_scores_stay_exact_as_floats() {
-    let due = utc("2099-12-31T23:59:59Z");
-    let value = score(due, 2_000_000);
-    assert!(value < 1 << 53);
-    assert_eq!(value as f64 as u64, value);
+    assert!(cache.published_scan(&ScanConfig::default()).await.is_none());
 }
 
 #[test]
@@ -148,4 +113,50 @@ fn reads_redis_info() {
 #[test]
 fn reads_an_empty_redis_info() {
     assert_eq!(RedisStats::parse("# Keyspace\r\n"), RedisStats::default());
+}
+
+fn at(year: i32, month: u32, day: u32, hour: u32) -> SystemTime {
+    chrono::TimeZone::with_ymd_and_hms(&Utc, year, month, day, hour, 0, 0)
+        .unwrap()
+        .into()
+}
+
+const INTERVAL: Duration = Duration::from_secs(3 * 3600);
+
+#[test]
+fn a_recent_scan_in_the_same_month_is_current() {
+    let progress = ScanInProgress::new(Vec::new(), at(2026, 3, 18, 9), at(2026, 3, 18, 9));
+    assert!(progress.is_current(at(2026, 3, 18, 10), INTERVAL));
+}
+
+#[test]
+fn an_old_scan_is_not_current() {
+    let progress = ScanInProgress::new(Vec::new(), at(2026, 3, 18, 9), at(2026, 3, 18, 9));
+    assert!(!progress.is_current(at(2026, 3, 18, 12), INTERVAL));
+}
+
+#[test]
+fn a_scan_from_another_game_month_is_not_current() {
+    // 23:00 JST on the 1st is still February's game month; 01:00 JST on the 2nd is March's.
+    let progress = ScanInProgress::new(Vec::new(), at(2026, 3, 1, 14), at(2026, 3, 1, 14));
+    assert!(!progress.is_current(at(2026, 3, 1, 16), INTERVAL));
+}
+
+#[test]
+fn a_scan_from_the_future_is_not_current() {
+    let progress = ScanInProgress::new(Vec::new(), at(2026, 3, 18, 10), at(2026, 3, 18, 10));
+    assert!(!progress.is_current(at(2026, 3, 18, 9), INTERVAL));
+}
+
+#[test]
+fn a_saved_scan_keeps_its_original_start() {
+    let progress = ScanInProgress::new(Vec::new(), at(2026, 3, 18, 8), at(2026, 3, 18, 9));
+    assert_eq!(progress.started(), at(2026, 3, 18, 8));
+}
+
+#[test]
+fn a_saved_scan_without_a_start_uses_when_it_was_listed() {
+    let saved: ScanInProgress =
+        serde_json::from_str(r#"{ "listed_at_ms": 1773824400000, "rows": [] }"#).unwrap();
+    assert_eq!(saved.started(), at(2026, 3, 18, 9));
 }

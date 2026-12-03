@@ -56,7 +56,7 @@
     {
       "type": "row",
       "id": 1000,
-      "title": "Scan and refresh",
+      "title": "Scan",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -76,7 +76,7 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 5,
+        "w": 8,
         "x": 0,
         "y": 1
       },
@@ -149,92 +149,6 @@
       }
     },
     {
-      "id": 4,
-      "type": "stat",
-      "title": "Refresh (joinable): loaded / scheduled / due",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "h": 5,
-        "w": 6,
-        "x": 5,
-        "y": 1
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "max(refresh_loaded_clubs)",
-          "legendFormat": "loaded",
-          "instant": true,
-          "range": false
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "max(refresh_scheduled_clubs)",
-          "legendFormat": "scheduled",
-          "instant": true,
-          "range": false
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "max(refresh_due_clubs)",
-          "legendFormat": "due",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "percentChangeColorMode": "standard",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showPercentChange": false,
-        "textMode": "auto",
-        "wideLayout": true
-      },
-      "fieldConfig": {
-        "defaults": {
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "value": null,
-                "color": "green"
-              },
-              {
-                "value": 80,
-                "color": "red"
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "description": "Joinable clubs on the refresh schedule. Full clubs are counted separately."
-    },
-    {
       "id": 5,
       "type": "stat",
       "title": "Clubs listed this scan",
@@ -244,8 +158,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 7,
-        "x": 11,
+        "w": 8,
+        "x": 8,
         "y": 1
       },
       "targets": [
@@ -307,8 +221,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 6,
-        "x": 18,
+        "w": 8,
+        "x": 16,
         "y": 1
       },
       "targets": [
@@ -371,7 +285,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
+        "w": 12,
         "x": 0,
         "y": 6
       },
@@ -468,8 +382,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
+        "w": 12,
+        "x": 12,
         "y": 6
       },
       "targets": [
@@ -557,83 +471,6 @@
       }
     },
     {
-      "id": 3,
-      "type": "gauge",
-      "title": "Club details loaded",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 6
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "100 * max(refresh_loaded_clubs) / clamp_min(max(refresh_scheduled_clubs), 1)",
-          "legendFormat": "",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "barShape": "flat",
-        "barWidthFactor": 0.5,
-        "effects": {
-          "barGlow": false,
-          "centerGlow": false,
-          "gradient": false
-        },
-        "endpointMarker": "point",
-        "minVizHeight": 75,
-        "minVizWidth": 75,
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "segmentCount": 1,
-        "segmentSpacing": 0.3,
-        "shape": "gauge",
-        "showThresholdLabels": false,
-        "showThresholdMarkers": true,
-        "sizing": "auto",
-        "sparkline": false,
-        "textMode": "auto"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "max": 100,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "value": null,
-                "color": "red"
-              },
-              {
-                "value": 80,
-                "color": "green"
-              }
-            ]
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
       "id": 8,
       "type": "timeseries",
       "title": "Scan turns per minute",
@@ -643,7 +480,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 24,
         "x": 0,
         "y": 14
       },
@@ -732,433 +569,6 @@
       "description": "alone: no Redis; lead: this instance scanned; wait: another instance is scanning; fresh: a published scan is current."
     },
     {
-      "id": 11,
-      "type": "timeseries",
-      "title": "Oldest due refresh: overdue by",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 14
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "max(refresh_overdue_seconds)",
-          "legendFormat": "overdue"
-        }
-      ],
-      "options": {
-        "legend": {
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "right",
-          "showLegend": true
-        },
-        "tooltip": {
-          "hideZeros": false,
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "value": null,
-                "color": "green"
-              },
-              {
-                "value": 80,
-                "color": "red"
-              }
-            ]
-          },
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisBorderShow": false,
-            "axisCenteredZero": false,
-            "axisColorMode": "text",
-            "axisLabel": "",
-            "axisPlacement": "auto",
-            "barAlignment": 0,
-            "barWidthFactor": 0.6,
-            "drawStyle": "line",
-            "fillOpacity": 10,
-            "gradientMode": "none",
-            "hideFrom": {
-              "legend": false,
-              "tooltip": false,
-              "viz": false
-            },
-            "insertNulls": false,
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "pointSize": 5,
-            "scaleDistribution": {
-              "type": "linear"
-            },
-            "showPoints": "never",
-            "showValues": false,
-            "spanNulls": false,
-            "stacking": {
-              "group": "A",
-              "mode": "none"
-            },
-            "thresholdsStyle": {
-              "mode": "off"
-            }
-          },
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "description": "alone: no Redis; lead: this instance scanned; wait: another instance is scanning; fresh: a published scan is current."
-    },
-    {
-      "id": 214,
-      "type": "stat",
-      "title": "Full clubs: loaded / scheduled / due",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "h": 5,
-        "w": 12,
-        "x": 0,
-        "y": 22
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "max(refresh_full_loaded_clubs)",
-          "legendFormat": "loaded",
-          "instant": true,
-          "range": false
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "max(refresh_full_scheduled_clubs)",
-          "legendFormat": "scheduled",
-          "instant": true,
-          "range": false
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "max(refresh_full_due_clubs)",
-          "legendFormat": "due",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "percentChangeColorMode": "standard",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showPercentChange": false,
-        "textMode": "auto",
-        "wideLayout": true
-      },
-      "fieldConfig": {
-        "defaults": {
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "value": null,
-                "color": "green"
-              },
-              {
-                "value": 80,
-                "color": "red"
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "description": "Full clubs on their own refresh schedule, which runs after the joinable clubs and at half pace."
-    },
-    {
-      "id": 215,
-      "type": "gauge",
-      "title": "Full club details loaded",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "h": 5,
-        "w": 12,
-        "x": 12,
-        "y": 22
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "100 * max(refresh_full_loaded_clubs) / clamp_min(max(refresh_full_scheduled_clubs), 1)",
-          "legendFormat": "",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "barShape": "flat",
-        "barWidthFactor": 0.5,
-        "effects": {
-          "barGlow": false,
-          "centerGlow": false,
-          "gradient": false
-        },
-        "endpointMarker": "point",
-        "minVizHeight": 75,
-        "minVizWidth": 75,
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "segmentCount": 1,
-        "segmentSpacing": 0.3,
-        "shape": "gauge",
-        "showThresholdLabels": false,
-        "showThresholdMarkers": true,
-        "sizing": "auto",
-        "sparkline": false,
-        "textMode": "auto"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "max": 100,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "value": null,
-                "color": "red"
-              },
-              {
-                "value": 80,
-                "color": "green"
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "description": "Share of scheduled full clubs whose details are stored."
-    },
-    {
-      "id": 219,
-      "type": "stat",
-      "title": "Lower range: loaded / scheduled / due",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "h": 5,
-        "w": 12,
-        "x": 0,
-        "y": 27
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "max(refresh_lower_loaded_clubs)",
-          "legendFormat": "loaded",
-          "instant": true,
-          "range": false
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "max(refresh_lower_scheduled_clubs)",
-          "legendFormat": "scheduled",
-          "instant": true,
-          "range": false
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "max(refresh_lower_due_clubs)",
-          "legendFormat": "due",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "percentChangeColorMode": "standard",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showPercentChange": false,
-        "textMode": "auto",
-        "wideLayout": true
-      },
-      "fieldConfig": {
-        "defaults": {
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "value": null,
-                "color": "green"
-              },
-              {
-                "value": 80,
-                "color": "red"
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "description": "Clubs below the scan window on their own refresh schedule, refreshed every three days, after the joinable and full clubs and at half pace."
-    },
-    {
-      "id": 220,
-      "type": "gauge",
-      "title": "Lower range details loaded",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "h": 5,
-        "w": 12,
-        "x": 12,
-        "y": 27
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "100 * max(refresh_lower_loaded_clubs) / clamp_min(max(refresh_lower_scheduled_clubs), 1)",
-          "legendFormat": "",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "barShape": "flat",
-        "barWidthFactor": 0.5,
-        "effects": {
-          "barGlow": false,
-          "centerGlow": false,
-          "gradient": false
-        },
-        "endpointMarker": "point",
-        "minVizHeight": 75,
-        "minVizWidth": 75,
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "segmentCount": 1,
-        "segmentSpacing": 0.3,
-        "shape": "gauge",
-        "showThresholdLabels": false,
-        "showThresholdMarkers": true,
-        "sizing": "auto",
-        "sparkline": false,
-        "textMode": "auto"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "max": 100,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "value": null,
-                "color": "red"
-              },
-              {
-                "value": 80,
-                "color": "green"
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "description": "Share of scheduled lower-range clubs whose details are stored."
-    },
-    {
       "type": "row",
       "id": 1001,
       "title": "Caches",
@@ -1167,7 +577,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 22
       },
       "panels": []
     },
@@ -1183,7 +593,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 33
+        "y": 23
       },
       "targets": [
         {
@@ -1280,7 +690,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 41
+        "y": 31
       },
       "targets": [
         {
@@ -1369,7 +779,7 @@
     {
       "id": 28,
       "type": "timeseries",
-      "title": "Detail cache and background queue",
+      "title": "Detail cache",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -1378,7 +788,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 49
+        "y": 39
       },
       "targets": [
         {
@@ -1389,15 +799,6 @@
           },
           "expr": "sum by (app) (detail_cache_clubs)",
           "legendFormat": "{{app}} cached clubs"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "sum by (app) (detail_queue_clubs)",
-          "legendFormat": "{{app}} queued clubs"
         },
         {
           "refId": "C",
@@ -1507,7 +908,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 57
+        "y": 47
       },
       "panels": []
     },
@@ -1523,7 +924,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 58
+        "y": 48
       },
       "targets": [
         {
@@ -1621,7 +1022,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 66
+        "y": 56
       },
       "targets": [
         {
@@ -1719,7 +1120,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 74
+        "y": 64
       },
       "targets": [
         {
@@ -1826,7 +1227,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 82
+        "y": 72
       },
       "targets": [
         {
@@ -1924,7 +1325,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 90
+        "y": 80
       },
       "targets": [
         {
@@ -2043,5 +1444,5 @@
   "uid": "uma-stable-match-data-pipeline",
   "version": 1,
   "weekStart": null,
-  "description": "Scans, refreshes, where club details and paces come from, and calls to uma.moe."
+  "description": "Scans, where club details and paces come from, and calls to uma.moe."
 }

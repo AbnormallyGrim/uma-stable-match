@@ -28,22 +28,6 @@ fn defaults() {
     assert!(!config.features.japanese);
     assert_eq!(config.features.web_analytics, None);
     assert!(config.excluded_trainers.is_empty());
-    assert!(!config.serve_only);
-}
-
-#[test]
-fn serve_only_needs_redis() {
-    assert_eq!(
-        Config::from_lookup(lookup(&[("SERVE_ONLY", "true")])).unwrap_err(),
-        ConfigError::ServeOnlyNeedsRedis
-    );
-    let config = Config::from_lookup(lookup(&[
-        ("SERVE_ONLY", "true"),
-        ("REDIS_URL", "redis://127.0.0.1:6379"),
-        ("REDIS_KEY_SECRET", "made-up-secret-made-up-secret-0001"),
-    ]))
-    .unwrap();
-    assert!(config.serve_only);
 }
 
 #[test]
@@ -456,16 +440,14 @@ fn reads_match_settings() {
     let config = Config::from_lookup(lookup(&[
         ("UMAMOE_API_KEY", "test-key"),
         ("SHORTLIST_SIZE", "40"),
-        ("REQUEST_FETCH_BUDGET", "3"),
     ]))
     .unwrap();
     assert_eq!(config.matching.shortlist_size, 40);
-    assert_eq!(config.matching.fetch_budget, 3);
 }
 
 #[test]
 fn invalid_match_settings_fail() {
-    for name in ["SHORTLIST_SIZE", "REQUEST_FETCH_BUDGET"] {
+    for name in ["SHORTLIST_SIZE"] {
         for value in ["0", "-1", "lots"] {
             let error =
                 Config::from_lookup(lookup(&[("UMAMOE_API_KEY", "test-key"), (name, value)]))

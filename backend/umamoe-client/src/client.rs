@@ -15,13 +15,10 @@ use tracing::{Instrument, Span};
 use crate::config::{ClientConfig, RetryConfig};
 use crate::error::{ApiErrorBody, Error};
 use crate::rate_limit::{Priority, RateLimiter};
-use crate::requests::{
-    CircleRequest, ListCirclesRequest, RankingsGainsRequest, RankingsMonthlyRequest,
-};
+use crate::requests::{CircleRequest, RankingsGainsRequest, RankingsMonthlyRequest};
 use crate::retry;
 use crate::types::{
-    CircleListResponse, CircleResponse, GainsRankingsResponse, MonthlyRankingsResponse,
-    ProfileResponse,
+    CircleResponse, GainsRankingsResponse, MonthlyRankingsResponse, ProfileResponse,
 };
 
 const API_KEY_HEADER: &str = "X-API-Key";
@@ -109,14 +106,6 @@ impl Client {
             }
         }
         self.get("/api/v4/circles", &request.query()).await
-    }
-
-    /// Fetches one page of clubs (`GET /api/v4/circles/list`).
-    pub async fn list_circles(
-        &self,
-        request: &ListCirclesRequest,
-    ) -> Result<CircleListResponse, Error> {
-        self.get("/api/v4/circles/list", request).await
     }
 
     /// Fetches one page of a month's fan rankings (`GET /api/v4/rankings/monthly`).

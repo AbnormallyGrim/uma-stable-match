@@ -27,10 +27,6 @@ impl ClubSource for Fixed {
         })
     }
 
-    fn list_clubs<'a>(&'a self, _: &'a ListCirclesRequest) -> SourceFuture<'a, CircleListResponse> {
-        Box::pin(async { Ok(CircleListResponse::default()) })
-    }
-
     fn rankings_monthly<'a>(
         &'a self,
         _: &'a RankingsMonthlyRequest,

@@ -21,7 +21,7 @@ fn app(human: HumanCheck) -> Router {
     let client = Client::new(ClientConfig::new(ApiKey::new("test-key"))).unwrap();
     router(AppState {
         cache: Cache::new(),
-        details: ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()).0,
+        details: ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()),
         matching: MatchSettings::default(),
         paces: PaceLookup::new(client, DEFAULT_PACE_TTL),
         limits: RateLimits::new(10_000, 10_000, false),

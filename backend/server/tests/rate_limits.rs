@@ -1,5 +1,7 @@
 //! Rate limit tests. Addresses are from documentation ranges and all data is made up.
 
+mod common;
+
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -9,11 +11,10 @@ use axum::http::{Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use tokio::sync::watch;
 use tower::ServiceExt;
 use uma_stable_match_server::{
-    router, run_scheduler, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceLookup,
-    RateLimits, ScanConfig, SharedPool, DEFAULT_PACE_TTL,
+    router, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceLookup, RateLimits,
+    ScanConfig, SharedPool, DEFAULT_PACE_TTL,
 };
 use uma_stable_match_umamoe_client::{ApiKey, Client, ClientConfig, RetryConfig};
 use wiremock::matchers::{path, query_param};
@@ -33,7 +34,7 @@ fn client(base_url: String) -> Client {
 }
 
 fn details(client: &Client) -> ClubDetails {
-    ClubDetails::new(client, SharedPool::default(), DetailConfig::default()).0
+    ClubDetails::new(client, SharedPool::default(), DetailConfig::default())
 }
 
 fn app(cache: Cache, details: ClubDetails, base_url: String, limits: RateLimits) -> Router {
@@ -252,12 +253,7 @@ async fn scanned_server() -> (MockServer, Cache, ClubDetails) {
         "monthly_point": 40_000_000,
         "last_updated": "2026-03-19T15:00:00Z",
     });
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({ "circles": [circle.clone()] })),
-        )
-        .mount(&server)
-        .await;
+    let listing = json!([circle.clone()]);
     Mock::given(path("/api/v4/circles"))
         .and(query_param("circle_id", "1"))
         .respond_with(
@@ -279,24 +275,13 @@ async fn scanned_server() -> (MockServer, Cache, ClubDetails) {
 
     let cache = Cache::new();
     let details = details(&client(server.uri()));
-    let (stop, stopped) = watch::channel(false);
-    let handle = tokio::spawn(run_scheduler(
-        client(server.uri()),
-        details.clone(),
-        ScanConfig::default(),
-        Some(Duration::from_secs(3600)),
-        cache.clone(),
-        stopped,
-    ));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while cache.snapshot().is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("scan did not finish");
-    stop.send(true).unwrap();
-    handle.await.unwrap();
+    common::load_listing(
+        &details,
+        &cache,
+        listing.as_array().unwrap(),
+        &ScanConfig::default(),
+    )
+    .await;
     (server, cache, details)
 }
 

@@ -36,9 +36,8 @@ pub const DEFAULT_DISCORD_REQUESTS_PER_MINUTE: u32 = 30;
 /// Trips to and from Discord per visitor per hour when `DISCORD_SIGN_INS_PER_HOUR` isn't set.
 pub const DEFAULT_DISCORD_SIGN_INS_PER_HOUR: u32 = 10;
 
-// TODO(#51): adjust the default once uma.moe agrees how often we may scan.
-/// Minutes between scans for a detail cache without a refresher, and how long a saved scan in
-/// progress can be resumed, when `SCAN_INTERVAL_MINUTES` isn't set.
+/// How long a saved scan in progress stays usable, in minutes, when `SCAN_INTERVAL_MINUTES` isn't
+/// set.
 pub const DEFAULT_SCAN_INTERVAL_MINUTES: u32 = 180;
 
 /// Megabytes of club details kept in memory when `DETAIL_CACHE_MB` isn't set.
@@ -87,14 +86,14 @@ pub struct Config {
     pub bind_addr: SocketAddr,
     /// Scan settings, from `SCAN_RANK_FROM`, `SCAN_RANK_TO` and `SCAN_MAX_DETAILS`.
     pub scan: ScanConfig,
-    /// Time between scans, from `SCAN_INTERVAL_MINUTES`. `None` follows uma.moe's daily update.
+    /// How long a saved scan in progress stays usable, from `SCAN_INTERVAL_MINUTES`.
     pub scan_interval: Option<Duration>,
-    /// How often club details are refreshed, from `DETAIL_CACHE_MINUTES`. `None` follows uma.moe's
-    /// daily update.
+    /// When a club this server fetches is due again, from `DETAIL_CACHE_MINUTES`. `None` follows
+    /// uma.moe's daily update.
     pub detail_cache: Option<Duration>,
     /// Most megabytes of club details kept in memory, from `DETAIL_CACHE_MB`.
     pub detail_cache_mb: u32,
-    /// Shortlist and fetch settings, from `SHORTLIST_SIZE` and `REQUEST_FETCH_BUDGET`.
+    /// Shortlist settings, from `SHORTLIST_SIZE`.
     pub matching: MatchSettings,
     /// How long a trainer's pace is reused, from `TRAINER_CACHE_MINUTES`.
     pub trainer_cache: Duration,
@@ -126,8 +125,6 @@ pub struct Config {
     pub metrics_addr: Option<SocketAddr>,
     /// Trainer IDs left out of search metrics, from `METRICS_EXCLUDED_TRAINER_IDS`.
     pub excluded_trainers: ExcludedTrainers,
-    /// Whether this instance leaves scans and refreshes to another one, from `SERVE_ONLY`.
-    pub serve_only: bool,
     /// The Discord application for club applications, from `DISCORD_APP_ID`,
     /// `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` and `DISCORD_CLIENT_SECRET`, with
     /// `TOKEN_SIGNING_KEY` and `PUBLIC_URL`. `None` turns them off.
@@ -171,11 +168,6 @@ pub enum ConfigError {
     /// `REDIS_KEY_SECRET` is shorter than 32 characters. The value isn't shown.
     #[error("REDIS_KEY_SECRET must be at least 32 characters")]
     InvalidRedisKeySecret,
-    /// `SERVE_ONLY` is on without `REDIS_URL`, so no scans would reach this instance.
-    #[error(
-        "SERVE_ONLY needs REDIS_URL: the scans it serves come from another instance through Redis"
-    )]
-    ServeOnlyNeedsRedis,
     /// `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TOKEN_SIGNING_KEY` aren't set together.
     #[error("TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY and TOKEN_SIGNING_KEY must be set together")]
     IncompleteHumanCheck,
@@ -328,8 +320,6 @@ impl Config {
         let matching = MatchSettings {
             shortlist_size: number("SHORTLIST_SIZE", match_defaults.shortlist_size as u32)?
                 as usize,
-            fetch_budget: number("REQUEST_FETCH_BUDGET", match_defaults.fetch_budget as u32)?
-                as usize,
         };
         let trainer_cache = Duration::from_secs(
             u64::from(number(
@@ -409,10 +399,6 @@ impl Config {
                 Some(KeySecret::parse(&value).ok_or(ConfigError::InvalidRedisKeySecret)?)
             }
         };
-        let serve_only = boolean("SERVE_ONLY")?;
-        if serve_only && redis_url.is_none() {
-            return Err(ConfigError::ServeOnlyNeedsRedis);
-        }
         let signing_key = get("TOKEN_SIGNING_KEY");
         let uses_discord = [
             "DISCORD_APP_ID",
@@ -545,7 +531,6 @@ impl Config {
             human,
             metrics_addr,
             excluded_trainers,
-            serve_only,
             discord,
             discord_dev_guild,
         })

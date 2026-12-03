@@ -11,7 +11,7 @@ server (/metrics on 127.0.0.1:9464)  ←  Prometheus (127.0.0.1:9090)  ←  Graf
 | `prometheus.yml` | Scrapes the server's metrics from `127.0.0.1:9464` every 5 seconds |
 | `dashboard-overview.json` | Searches, health at a glance, web traffic and logged errors. It asks which Prometheus data source to use |
 | `dashboard-search-quality.json` | How deep into the rankings searches go, and the club pool |
-| `dashboard-data-pipeline.json` | Scans, refreshes, caches and calls to uma.moe |
+| `dashboard-data-pipeline.json` | Scans, caches and calls to uma.moe |
 | `dashboard-redis.json` | Redis keys, memory, TTLs, timings and errors |
 
 For traces, see [Traces](#traces). The metrics themselves are described in the [server README](../backend/server/README.md#metrics). On Fly.io, the `[metrics]` section of `fly.toml` sends them to Fly's managed Prometheus instead, and the same dashboards can be imported into Fly's Grafana at [fly-metrics.net](https://fly-metrics.net).
@@ -144,14 +144,14 @@ Every dashboard links to the other three at the top, keeping the time range. The
 | | Errors | Warnings and errors logged per hour, and a table of them by app and the file and line that logged them. Each file links to [Sentry Logs](#links-to-sentry) |
 | Search quality | Search depth | How deep into the rankings searches go (worst shortlisted and top-pick rank, median and 90th percentile), the share of searches that reached the slowest clubs in the pool, and searches by deepest shortlisted rank |
 | | Club pool | Clubs in the pool, clubs with an exact median, and the calibration factor and samples |
-| Data pipeline | Scan and refresh | Phase, refresh counts for joinable clubs (loaded, scheduled and due), clubs listed, time since the last successful scan, scans finished, scan duration, club details loaded as a percentage of the scheduled clubs (in Redis with Redis), what the instance did when a scan was due, how long the longest-waiting due club has waited, and the same counts and percentage loaded for full clubs and for the lower range |
-| | Caches | Where trainer paces and club details came from (memory, Redis, uma.moe or an error), and the detail cache and background queue |
+| Data pipeline | Scan | Phase, clubs listed, time since the last successful scan, scans finished, scan duration, and what the instance did when a scan was due |
+| | Caches | Where trainer paces and club details came from (memory, Redis, uma.moe or an error), and the detail cache |
 | | uma.moe calls | Calls per second by status code and by endpoint and lane, response times, errors per minute by status, and time waiting for the 500 ms spacing |
-| Redis | Redis | Keys and keys with a TTL, memory used against the limit, when the stored club details expire (soonest and average), TTLs over time, keys expired and evicted per hour, up or down, operation times and errors |
+| Redis | Redis | Keys and keys with a TTL, memory used against the limit, the average TTL over time, keys expired and evicted per hour, up or down, operation times and errors |
 
-The Data pipeline dashboard also works when a separate app runs the scans and refreshes and the site is [serve-only](../backend/server/README.md#serve-only-instances). The phase and clubs listed come from whichever instance is scanning, and the last scan and refresh counts are the same on every instance, so these show once, as the highest any instance reports. The rest are per app, split by Fly's `app` label; a local Prometheus has no such label, so there the legends show no app name.
+The site [follows the scans published in Redis](../backend/server/README.md#following-scans). The scan values are the same on every instance, so they show once, as the highest any instance reports. The rest are per app, split by Fly's `app` label; a local Prometheus has no such label, so there the legends show no app name.
 
-The Overview's **App** picker at the top limits every panel to the chosen Fly apps, all of them by default, so a separate app such as a sync worker shows up there too. A local Prometheus has no apps, so the picker stays empty and the panels show everything.
+The Overview's **App** picker at the top limits every panel to the chosen Fly apps, all of them by default. A local Prometheus has no apps, so the picker stays empty and the panels show everything.
 
 Per-hour bars line up with whole hours, so they fill in once there's an hour of data. Some panels stay empty until something happens: Redis panels need `REDIS_URL`, error panels need errors, and rates need about a minute of data.
 

@@ -76,7 +76,7 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 8,
+        "w": 12,
         "x": 0,
         "y": 1
       },
@@ -148,8 +148,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 8,
-        "x": 8,
+        "w": 12,
+        "x": 12,
         "y": 1
       },
       "targets": [
@@ -222,81 +222,9 @@
       "description": "Memory Redis uses, as a share of its maxmemory limit. Empty when Redis has no limit. Past the limit, Redis evicts keys that expire."
     },
     {
-      "id": 211,
-      "type": "stat",
-      "title": "Club details expire in",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      },
-      "gridPos": {
-        "h": 5,
-        "w": 8,
-        "x": 16,
-        "y": 1
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "redis_club_ttl_shortest_seconds",
-          "legendFormat": "soonest",
-          "instant": true,
-          "range": false
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "redis_club_ttl_average_seconds",
-          "legendFormat": "average",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "percentChangeColorMode": "standard",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showPercentChange": false,
-        "textMode": "auto",
-        "wideLayout": true
-      },
-      "fieldConfig": {
-        "defaults": {
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "value": null,
-                "color": "blue"
-              }
-            ]
-          },
-          "unit": "dtdurations"
-        },
-        "overrides": []
-      },
-      "description": "Time to live of the scheduled clubs' details in Redis. Each club's details stay a day past its next refresh, so the soonest should stay above a day while the refresher keeps up."
-    },
-    {
       "id": 212,
       "type": "timeseries",
-      "title": "TTLs",
+      "title": "Average TTL",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -308,24 +236,6 @@
         "y": 6
       },
       "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "redis_club_ttl_shortest_seconds",
-          "legendFormat": "club details: soonest"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "redis_club_ttl_average_seconds",
-          "legendFormat": "club details: average"
-        },
         {
           "refId": "C",
           "datasource": {

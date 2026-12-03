@@ -1,17 +1,18 @@
 //! Recommendations route tests against a mock server. All data is made up.
 
+mod common;
+
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use tokio::sync::watch;
 use tower::ServiceExt;
 use uma_stable_match_scoring::{score_clubs, Club, ScoringOptions};
 use uma_stable_match_server::{
-    router, run_scheduler, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceLookup,
-    RateLimits, ScanConfig, SharedPool, DEFAULT_PACE_TTL,
+    router, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceLookup, RateLimits,
+    ScanConfig, SharedPool, DEFAULT_PACE_TTL,
 };
 use uma_stable_match_umamoe_client::{ApiKey, CircleResponse, Client, ClientConfig, RetryConfig};
 use wiremock::matchers::{path, query_param};
@@ -30,7 +31,7 @@ fn offline() -> Client {
 }
 
 fn unscanned() -> Scanned {
-    let details = ClubDetails::new(offline(), SharedPool::default(), DetailConfig::default()).0;
+    let details = ClubDetails::new(offline(), SharedPool::default(), DetailConfig::default());
     (Cache::new(), details)
 }
 
@@ -111,10 +112,7 @@ async fn scanned_cache() -> Scanned {
 async fn scanned_with(details: Vec<Value>) -> Scanned {
     let server = MockServer::start().await;
     let listed: Vec<Value> = details.iter().map(|d| d["circle"].clone()).collect();
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "circles": listed })))
-        .mount(&server)
-        .await;
+    let listing = json!(listed);
     for d in details {
         let id = d["circle"]["circle_id"].as_u64().unwrap();
         Mock::given(path("/api/v4/circles"))
@@ -135,25 +133,14 @@ async fn scanned_with(details: Vec<Value>) -> Scanned {
     })
     .unwrap();
     let cache = Cache::new();
-    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()).0;
-    let (stop, stopped) = watch::channel(false);
-    let handle = tokio::spawn(run_scheduler(
-        client,
-        details.clone(),
-        ScanConfig::default(),
-        Some(Duration::from_secs(3600)),
-        cache.clone(),
-        stopped,
-    ));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while cache.snapshot().is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("scan did not finish");
-    stop.send(true).unwrap();
-    handle.await.unwrap();
+    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default());
+    common::load_listing(
+        &details,
+        &cache,
+        listing.as_array().unwrap(),
+        &ScanConfig::default(),
+    )
+    .await;
     (cache, details)
 }
 

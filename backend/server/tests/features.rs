@@ -19,7 +19,7 @@ fn state() -> AppState {
     .unwrap();
     AppState {
         cache: Cache::new(),
-        details: ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()).0,
+        details: ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()),
         matching: MatchSettings::default(),
         human: Default::default(),
         paces: PaceLookup::new(client, DEFAULT_PACE_TTL),

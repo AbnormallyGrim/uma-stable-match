@@ -10,9 +10,8 @@ use axum::http::StatusCode;
 use axum::Extension;
 use axum::Json;
 use serde::{Deserialize, Serialize};
-use tokio::task::JoinSet;
 use tracing::field::Empty;
-use tracing::{Instrument, Span};
+use tracing::Span;
 use uma_stable_match_scoring::{
     score_club, score_clubs, Balance, Club, JoinStyle, ScoredClub, ScoringOptions,
     DEFAULT_BALANCE_WEIGHT,
@@ -37,23 +36,17 @@ const TOP_PICKS: usize = 10;
 // Each search scores this many times `shortlist_size` nearest clubs, if they're cached.
 const SCORED_PER_SHORTLISTED: usize = 2;
 
-/// Most club details one request fetches from uma.moe by default.
-pub const DEFAULT_FETCH_BUDGET: usize = 10;
-
-/// How each request picks and loads clubs.
+/// How each request picks clubs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MatchSettings {
     /// Clubs shortlisted per request, from `SHORTLIST_SIZE`.
     pub shortlist_size: usize,
-    /// Most club details fetched from uma.moe while the visitor waits, from `REQUEST_FETCH_BUDGET`.
-    pub fetch_budget: usize,
 }
 
 impl Default for MatchSettings {
     fn default() -> Self {
         Self {
             shortlist_size: DEFAULT_SHORTLIST_SIZE,
-            fetch_budget: DEFAULT_FETCH_BUDGET,
         }
     }
 }
@@ -509,13 +502,12 @@ pub(crate) fn without_trainer(club: &Club, trainer_id: u64) -> Club {
     club
 }
 
-// Every cached club in the pool, the uncached shortlisted clubs current in Redis, and up to
-// `fetch_budget` of the rest from uma.moe, nearest first. The other misses are queued for the
-// background loader. A serve-only instance takes every club in Redis and fetches none.
+// The nearest clubs held in memory, then the rest from Redis. Clubs missing from both count as
+// pending; searches never fetch clubs from uma.moe.
 #[tracing::instrument(
     name = "load clubs",
     skip_all,
-    fields(shortlisted = Empty, memory = Empty, redis = Empty, fetched = Empty, failed = Empty, pending = Empty),
+    fields(shortlisted = Empty, memory = Empty, redis = Empty, pending = Empty),
 )]
 async fn load_clubs(
     details: &ClubDetails,
@@ -558,44 +550,6 @@ async fn load_clubs(
     }
     let in_redis = loaded.len() - in_memory;
 
-    let misses: Vec<u64> = shortlist
-        .iter()
-        .copied()
-        .filter(|id| !loaded.contains_key(id))
-        .collect();
-    // A serve-only instance leaves the misses to the instance that refreshes.
-    let (fetch, later) = if details.serves_stored() {
-        (&[][..], &[][..])
-    } else {
-        misses.split_at(settings.fetch_budget.min(misses.len()))
-    };
-    let mut fetches = JoinSet::new();
-    for &circle_id in fetch {
-        let details = details.clone();
-        fetches.spawn(
-            async move {
-                (
-                    circle_id,
-                    details.get(circle_id, Priority::Interactive).await,
-                )
-            }
-            .in_current_span(),
-        );
-    }
-    let mut failed = Vec::new();
-    while let Some(joined) = fetches.join_next().await {
-        match joined {
-            Ok((circle_id, Ok(club))) => {
-                loaded.insert(circle_id, club);
-            }
-            Ok((circle_id, Err(_))) => failed.push(circle_id),
-            Err(_) => {}
-        }
-    }
-    for &circle_id in later.iter().chain(&failed) {
-        details.queue(circle_id);
-    }
-
     let pending = shortlist
         .iter()
         .filter(|id| !loaded.contains_key(id))
@@ -604,8 +558,6 @@ async fn load_clubs(
     span.record("shortlisted", shortlist.len());
     span.record("memory", in_memory);
     span.record("redis", in_redis);
-    span.record("fetched", fetch.len() - failed.len());
-    span.record("failed", failed.len());
     span.record("pending", pending);
     let mut clubs: Vec<Club> = loaded.into_values().map(|c| Club::clone(&c)).collect();
     clubs.sort_by_key(|c| (c.monthly_rank.unwrap_or(u32::MAX), c.circle_id));

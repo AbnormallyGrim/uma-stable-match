@@ -13,12 +13,11 @@ pub use config::{ApiKey, BackoffConfig, ClientConfig, RetryConfig, DEFAULT_BASE_
 pub use error::{ApiErrorBody, Error};
 pub use rate_limit::Priority;
 pub use requests::{
-    CircleLookup, CircleRequest, CircleSort, GainsSort, ListCirclesRequest, RankingsGainsRequest,
-    RankingsMonthlyRequest, SortDir,
+    CircleLookup, CircleRequest, GainsSort, RankingsGainsRequest, RankingsMonthlyRequest,
 };
 pub use reqwest::StatusCode;
 pub use types::{
-    Circle, CircleListResponse, CircleMember, CircleResponse, GainsRanking, GainsRankingsResponse,
-    MonthlyRanking, MonthlyRankingsResponse, ProfileAlltime, ProfileCircle, ProfileFanHistory,
-    ProfileMonth, ProfileResponse, ProfileTrainer,
+    Circle, CircleMember, CircleResponse, GainsRanking, GainsRankingsResponse, MonthlyRanking,
+    MonthlyRankingsResponse, ProfileAlltime, ProfileCircle, ProfileFanHistory, ProfileMonth,
+    ProfileResponse, ProfileTrainer,
 };
