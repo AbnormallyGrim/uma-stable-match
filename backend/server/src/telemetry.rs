@@ -13,7 +13,6 @@ use tracing::Instrument;
 use crate::app::{status_router, AppState};
 use crate::cache::Cache;
 use crate::details::ClubDetails;
-use crate::refresher::utc_now;
 
 const BUCKETS: &[f64] = &[
     0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0, 900.0,
@@ -135,8 +134,8 @@ async fn record_state(state: &AppState) {
     }
 }
 
-/// Sets the last scan, detail cache and refresh gauges. [`metrics_router`] does this on each
-/// request; an app that runs only the scans and refreshes calls it before rendering.
+/// Sets the last scan and detail cache gauges. [`metrics_router`] does this on each request;
+/// an app without it calls this before rendering.
 pub async fn record_background(details: &ClubDetails, cache: &Cache) {
     if let Some(snapshot) = cache.snapshot() {
         metrics::gauge!("scan_last_success_timestamp_seconds")
@@ -146,30 +145,6 @@ pub async fn record_background(details: &ClubDetails, cache: &Cache) {
     details.settle().await;
     metrics::gauge!("detail_cache_clubs").set(details.cached_clubs() as f64);
     metrics::gauge!("detail_cache_bytes").set(details.cached_bytes() as f64);
-    metrics::gauge!("detail_queue_clubs").set(details.queued() as f64);
-
-    let refresh = details.refresh_status().await;
-    metrics::gauge!("refresh_scheduled_clubs").set(refresh.scheduled as f64);
-    metrics::gauge!("refresh_loaded_clubs").set(refresh.loaded as f64);
-    metrics::gauge!("refresh_due_clubs").set(refresh.due as f64);
-    metrics::gauge!("refresh_full_scheduled_clubs").set(refresh.full.scheduled as f64);
-    metrics::gauge!("refresh_full_loaded_clubs").set(refresh.full.loaded as f64);
-    metrics::gauge!("refresh_full_due_clubs").set(refresh.full.due as f64);
-    metrics::gauge!("refresh_lower_scheduled_clubs").set(refresh.lower.scheduled as f64);
-    metrics::gauge!("refresh_lower_loaded_clubs").set(refresh.lower.loaded as f64);
-    metrics::gauge!("refresh_lower_due_clubs").set(refresh.lower.due as f64);
-    let overdue = refresh.oldest_due.map_or(0.0, |due| {
-        utc_now()
-            .signed_duration_since(due)
-            .to_std()
-            .unwrap_or_default()
-            .as_secs_f64()
-    });
-    metrics::gauge!("refresh_overdue_seconds").set(overdue);
-    if let Some(ttl) = refresh.stored_ttl {
-        metrics::gauge!("redis_club_ttl_shortest_seconds").set(ttl.shortest.as_secs_f64());
-        metrics::gauge!("redis_club_ttl_average_seconds").set(ttl.average.as_secs_f64());
-    }
 }
 
 fn unix_seconds(time: SystemTime) -> f64 {

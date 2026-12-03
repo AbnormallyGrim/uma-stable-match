@@ -1,6 +1,8 @@
 //! The per-search log line. Kept in its own test binary: tracing's scoped log capture can miss
 //! events when other tests in the same binary log at the same time. All data is made up.
 
+mod common;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -8,11 +10,10 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use tokio::sync::watch;
 use tower::ServiceExt;
 use uma_stable_match_server::{
-    router, run_scheduler, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceLookup,
-    RateLimits, ScanConfig, SharedPool, DEFAULT_PACE_TTL,
+    router, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceLookup, RateLimits,
+    ScanConfig, SharedPool, DEFAULT_PACE_TTL,
 };
 use uma_stable_match_umamoe_client::{ApiKey, Client, ClientConfig, RetryConfig};
 use wiremock::matchers::{path, query_param};
@@ -59,10 +60,7 @@ async fn scanned() -> AppState {
     let server = MockServer::start().await;
     let clubs = [detail(1, 4_500_000), detail(2, 5_500_000)];
     let listed: Vec<Value> = clubs.iter().map(|d| d["circle"].clone()).collect();
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "circles": listed })))
-        .mount(&server)
-        .await;
+    let listing = json!(listed);
     for club in clubs {
         Mock::given(path("/api/v4/circles"))
             .and(query_param(
@@ -76,25 +74,14 @@ async fn scanned() -> AppState {
 
     let client = client(server.uri());
     let cache = Cache::new();
-    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()).0;
-    let (stop, stopped) = watch::channel(false);
-    let handle = tokio::spawn(run_scheduler(
-        client.clone(),
-        details.clone(),
-        ScanConfig::default(),
-        Some(Duration::from_secs(3600)),
-        cache.clone(),
-        stopped,
-    ));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while cache.snapshot().is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("scan did not finish");
-    stop.send(true).unwrap();
-    handle.await.unwrap();
+    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default());
+    common::load_listing(
+        &details,
+        &cache,
+        listing.as_array().unwrap(),
+        &ScanConfig::default(),
+    )
+    .await;
     AppState {
         cache,
         details,

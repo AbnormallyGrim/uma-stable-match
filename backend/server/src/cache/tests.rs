@@ -1,6 +1,5 @@
 use super::*;
 use std::time::Duration;
-use uma_stable_match_umamoe_client::Error;
 
 fn scan(ids: &[u64]) -> Scan {
     Scan {
@@ -13,7 +12,10 @@ fn scan(ids: &[u64]) -> Scan {
 }
 
 fn failure() -> ScanError {
-    ScanError::List(Error::InvalidRequest("made-up failure".into()).into())
+    ScanError::Failed {
+        origin: "server",
+        message: "made-up failure".into(),
+    }
 }
 
 fn at(seconds: u64) -> SystemTime {
@@ -76,7 +78,7 @@ fn failure_keeps_last_snapshot() {
     assert_eq!(status.snapshot.unwrap().scanned_at, at(10));
     let error = status.last_error.unwrap();
     assert_eq!(error.at, at(20));
-    assert_eq!(error.message, "listing clubs failed: internal error");
+    assert_eq!(error.message, "made-up failure");
 }
 
 #[test]

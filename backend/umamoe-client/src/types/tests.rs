@@ -102,18 +102,6 @@ fn response_converts_with_members_and_tier() {
 }
 
 #[test]
-fn has_next_page() {
-    let page = |page, total_pages| CircleListResponse {
-        page,
-        total_pages,
-        ..Default::default()
-    };
-    assert!(page(0, 2).has_next_page());
-    assert!(!page(1, 2).has_next_page());
-    assert!(!page(0, 0).has_next_page());
-}
-
-#[test]
 fn gains_missing_and_null_fields_become_none() {
     let r: GainsRanking =
         serde_json::from_str(r#"{"viewer_id":100000001,"gain_7d":null,"new_field":1}"#).unwrap();

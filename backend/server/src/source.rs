@@ -8,9 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use uma_stable_match_umamoe_client::{
-    CircleListResponse, CircleRequest, CircleResponse, Client, Error, GainsRankingsResponse,
-    ListCirclesRequest, MonthlyRankingsResponse, Priority, ProfileResponse, RankingsGainsRequest,
-    RankingsMonthlyRequest, StatusCode,
+    CircleRequest, CircleResponse, Client, Error, GainsRankingsResponse, MonthlyRankingsResponse,
+    Priority, ProfileResponse, RankingsGainsRequest, RankingsMonthlyRequest, StatusCode,
 };
 
 /// Longest `Retry-After` pause a visitor's request waits out; longer ones fail straight away.
@@ -31,12 +30,6 @@ pub trait ClubSource: Send + Sync + 'static {
         request: &'a CircleRequest,
         priority: Priority,
     ) -> SourceFuture<'a, CircleResponse>;
-
-    /// One page of clubs.
-    fn list_clubs<'a>(
-        &'a self,
-        request: &'a ListCirclesRequest,
-    ) -> SourceFuture<'a, CircleListResponse>;
 
     /// One page of a month's trainer fan rankings.
     fn rankings_monthly<'a>(
@@ -166,7 +159,6 @@ impl From<Client> for Source {
 /// [`ClubSource`] backed by the uma.moe API.
 #[derive(Debug, Clone)]
 pub struct UmaMoeSource {
-    listing: Client,
     visitor: Client,
     background: Client,
 }
@@ -176,7 +168,6 @@ impl UmaMoeSource {
     /// `Retry-After` pauses.
     pub fn new(client: &Client) -> Self {
         Self {
-            listing: client.clone(),
             visitor: client
                 .with_priority(Priority::Interactive)
                 .with_max_pause(VISITOR_MAX_PAUSE),
@@ -200,13 +191,6 @@ impl ClubSource for UmaMoeSource {
             Priority::Background => &self.background,
         };
         Box::pin(async move { Ok(client.circle(request).await?) })
-    }
-
-    fn list_clubs<'a>(
-        &'a self,
-        request: &'a ListCirclesRequest,
-    ) -> SourceFuture<'a, CircleListResponse> {
-        Box::pin(async move { Ok(self.listing.list_circles(request).await?) })
     }
 
     fn rankings_monthly<'a>(

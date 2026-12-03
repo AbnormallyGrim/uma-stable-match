@@ -20,7 +20,6 @@ mod pool;
 mod preload;
 mod priors;
 mod recommendations;
-mod refresher;
 mod run;
 mod scanner;
 mod scheduler;
@@ -28,6 +27,7 @@ mod sentry_setup;
 mod shared;
 mod source;
 mod telemetry;
+mod timing;
 mod traces;
 mod trainers;
 mod website;
@@ -42,7 +42,7 @@ pub use config::{
     DEFAULT_PORT, DEFAULT_RATE_LIMIT_PER_MINUTE, DEFAULT_SCAN_INTERVAL_MINUTES,
     DEFAULT_TRAINER_LOOKUPS_PER_MINUTE,
 };
-pub use details::{club_weight, BackgroundLoader, ClubDetails, DetailConfig, SharedPool};
+pub use details::{club_weight, ClubDetails, DetailConfig, SharedPool, StoredClub};
 pub use discord_clubs::club_lookup;
 pub use features::Features;
 pub use frontend::{CONTENT_SECURITY, CONTENT_SECURITY_WITH_ANALYTICS};
@@ -60,15 +60,18 @@ pub use pool::{
     TARGET_MEDIAN_RATIO,
 };
 pub use priors::{CLUB_BLEND_DAYS, CLUB_PRIOR_K};
-pub use recommendations::{MatchSettings, DEFAULT_FETCH_BUDGET};
-pub use refresher::{RefreshConfig, RefreshStatus, Refresher, StoredTtl, TierStatus};
+pub use recommendations::MatchSettings;
 pub use run::{run, RunError};
-pub use scanner::{scan, Scan, ScanConfig, ScanError};
-pub use scheduler::{follow_scans, run_scheduler};
+pub use scanner::{install, load_scan, Installed, Scan, ScanConfig, ScanError};
+pub use scheduler::follow_scans;
 pub use sentry_setup::init_sentry;
-pub use shared::{club_key, KeySecret, RedisUrl, SharedCache, SharedCacheError};
+pub use shared::{
+    club_key, KeySecret, PublishedScan, RedisUrl, ScanInProgress, ScanKeys, SharedCache,
+    SharedCacheError,
+};
 pub use source::{ClubSource, Source, SourceError, SourceFuture, UmaMoeSource};
 pub use telemetry::{install_metrics, metrics_router, record_background};
+pub use timing::{utc_now, RefreshConfig};
 pub use traces::{TraceExport, TraceExportError};
 pub use trainers::trainer_lookup;
 pub use website::{content_security as website_content_security, Website};

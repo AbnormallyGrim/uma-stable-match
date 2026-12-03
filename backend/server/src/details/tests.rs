@@ -4,44 +4,11 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 
-fn details(queue_size: usize) -> (ClubDetails, BackgroundLoader) {
-    let config = ClientConfig {
-        base_url: "http://127.0.0.1:9".into(),
-        ..ClientConfig::new(ApiKey::new("test-key"))
-    };
-    let client = Client::new(config).unwrap();
-    let detail_config = DetailConfig {
-        queue_size,
-        ..DetailConfig::default()
-    };
-    ClubDetails::new(&client, SharedPool::default(), detail_config)
-}
-
-#[tokio::test]
-async fn queue_skips_duplicates() {
-    let (details, _loader) = details(10);
-    assert!(details.queue(1));
-    assert!(!details.queue(1));
-    assert!(details.queue(2));
-    assert_eq!(details.queued(), 2);
-}
-
-#[tokio::test]
-async fn queue_is_bounded() {
-    let (details, _loader) = details(2);
-    assert!(details.queue(1));
-    assert!(details.queue(2));
-    assert!(!details.queue(3));
-    assert_eq!(details.queued(), 2);
-}
-
 #[test]
 fn default_config() {
     let config = DetailConfig::default();
     assert_eq!(config.refresh, RefreshConfig::default());
-    assert!(!config.refresher);
     assert!(config.max_bytes > 0);
-    assert!(config.queue_size > 0);
 }
 
 #[tokio::test]
@@ -58,8 +25,7 @@ async fn visitor_fetches_give_up_on_a_long_retry_after() {
         ..ClientConfig::new(ApiKey::new("test-key"))
     })
     .unwrap();
-    let (details, _loader) =
-        ClubDetails::new(&client, SharedPool::default(), DetailConfig::default());
+    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default());
 
     let started = Instant::now();
     let error = details
@@ -104,7 +70,7 @@ async fn clubs_read_from_redis_set_their_exact_medians() {
     for (i, &id) in ids.iter().enumerate() {
         let club = stored_club(id, 100 * (i as i64 + 1));
         expected.push(crate::calibration::club_median(&club).unwrap());
-        let stored = Stored {
+        let stored = StoredClub {
             club,
             last_updated: None,
             due_ms: Some(due),
@@ -124,8 +90,7 @@ async fn clubs_read_from_redis_set_their_exact_medians() {
         }
     }))));
     let client = Client::new(ClientConfig::new(ApiKey::new("test-key"))).unwrap();
-    let (details, _loader) =
-        ClubDetails::with_shared(&client, pool, DetailConfig::default(), shared);
+    let details = ClubDetails::with_shared(&client, pool, DetailConfig::default(), shared);
 
     assert_eq!(details.load_shared(&ids).await.len(), 3);
     let pool = details.pool().read().unwrap();
@@ -174,7 +139,7 @@ async fn cache_stays_within_its_byte_limit() {
         max_bytes,
         ..DetailConfig::default()
     };
-    let (details, _loader) = ClubDetails::new(&client, SharedPool::default(), config);
+    let details = ClubDetails::new(&client, SharedPool::default(), config);
 
     for id in 1..=6 {
         details.get(id, Priority::Interactive).await.unwrap();

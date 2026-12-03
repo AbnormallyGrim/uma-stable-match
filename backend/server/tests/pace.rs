@@ -1,16 +1,17 @@
 //! Trainer pace lookup tests against a mock server. All data is made up.
 
+mod common;
+
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use tokio::sync::watch;
 use tower::ServiceExt;
 use uma_stable_match_server::{
-    router, run_scheduler, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceError,
-    PaceLookup, RateLimits, ScanConfig, SharedPool, DEFAULT_PACE_TTL,
+    router, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceError, PaceLookup,
+    RateLimits, ScanConfig, SharedPool, DEFAULT_PACE_TTL,
 };
 use uma_stable_match_umamoe_client::{ApiKey, Client, ClientConfig, RetryConfig};
 use wiremock::matchers::{path, query_param, query_param_is_missing};
@@ -86,17 +87,10 @@ fn details(server: &MockServer) -> ClubDetails {
         SharedPool::default(),
         DetailConfig::default(),
     )
-    .0
 }
 
 async fn scanned(server: &MockServer) -> (Cache, ClubDetails) {
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "circles": [club_detail()["circle"].clone()] })),
-        )
-        .mount(server)
-        .await;
+    let listing = json!([club_detail()["circle"].clone()]);
     Mock::given(path("/api/v4/circles"))
         .and(query_param("circle_id", "1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(club_detail()))
@@ -105,24 +99,13 @@ async fn scanned(server: &MockServer) -> (Cache, ClubDetails) {
 
     let cache = Cache::new();
     let details = details(server);
-    let (stop, stopped) = watch::channel(false);
-    let handle = tokio::spawn(run_scheduler(
-        client(server),
-        details.clone(),
-        ScanConfig::default(),
-        Some(Duration::from_secs(3600)),
-        cache.clone(),
-        stopped,
-    ));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while cache.snapshot().is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("scan did not finish");
-    stop.send(true).unwrap();
-    handle.await.unwrap();
+    common::load_listing(
+        &details,
+        &cache,
+        listing.as_array().unwrap(),
+        &ScanConfig::default(),
+    )
+    .await;
     (cache, details)
 }
 
@@ -559,10 +542,7 @@ async fn early_month_recommendations_use_this_months_clubs_and_last_months_pace(
     let mut row = club_detail()["circle"].clone();
     row["last_updated"] = json!("2026-03-02T15:00:00Z");
     row["last_month_point"] = json!(1_120_000_000);
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "circles": [row] })))
-        .mount(&server)
-        .await;
+    let listing = json!([row]);
     Mock::given(path("/api/v4/circles"))
         .and(query_param("circle_id", "1"))
         .and(query_param_is_missing("year"))
@@ -575,24 +555,13 @@ async fn early_month_recommendations_use_this_months_clubs_and_last_months_pace(
 
     let cache = Cache::new();
     let details = details(&server);
-    let (stop, stopped) = watch::channel(false);
-    let handle = tokio::spawn(run_scheduler(
-        client(&server),
-        details.clone(),
-        ScanConfig::default(),
-        Some(Duration::from_secs(3600)),
-        cache.clone(),
-        stopped,
-    ));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while cache.snapshot().is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("scan did not finish");
-    stop.send(true).unwrap();
-    handle.await.unwrap();
+    common::load_listing(
+        &details,
+        &cache,
+        listing.as_array().unwrap(),
+        &ScanConfig::default(),
+    )
+    .await;
 
     let state = app(&server, (cache, details), DEFAULT_PACE_TTL);
     let (status, body) = get(&state, &by_trainer()).await;

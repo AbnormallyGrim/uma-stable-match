@@ -31,6 +31,18 @@ export interface Release {
 /** Every published release, newest first. See the frontend README before adding one. */
 export const RELEASES: Release[] = [
   {
+    build: '1.4.1',
+    date: '2026-12-03',
+    kind: 'hotfix',
+    changes: [
+      {
+        kind: 'fixed',
+        title: 'releases.outage.title',
+        body: 'releases.outage.body',
+      },
+    ],
+  },
+  {
     build: '1.4.0',
     date: '2026-11-08',
     kind: 'update',

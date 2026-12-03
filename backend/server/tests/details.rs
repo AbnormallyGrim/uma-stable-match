@@ -5,10 +5,11 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use uma_stable_match_server::{
-    club_median, BackgroundLoader, ClubDetails, ClubPool, DetailConfig, ListedClub, RefreshConfig,
-    SharedPool,
+    club_median, ClubDetails, ClubPool, DetailConfig, ListedClub, RefreshConfig, SharedPool,
 };
-use uma_stable_match_umamoe_client::{ApiKey, Client, ClientConfig, Priority, RetryConfig};
+use uma_stable_match_umamoe_client::{
+    ApiKey, CircleRequest, Client, ClientConfig, Priority, RetryConfig,
+};
 use wiremock::matchers::{path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -38,12 +39,16 @@ fn pool(ids: &[u64]) -> SharedPool {
     }))))
 }
 
-fn details(
-    server: &MockServer,
-    config: DetailConfig,
-    ids: &[u64],
-) -> (ClubDetails, BackgroundLoader) {
+fn details(server: &MockServer, config: DetailConfig, ids: &[u64]) -> ClubDetails {
     ClubDetails::new(client(server, Duration::ZERO), pool(ids), config)
+}
+
+/// Fetches club `id` straight from the mock server, ready to store.
+async fn fetched(server: &MockServer, id: u64) -> uma_stable_match_umamoe_client::CircleResponse {
+    client(server, Duration::ZERO)
+        .circle(&CircleRequest::by_circle_id(id))
+        .await
+        .unwrap()
 }
 
 fn detail(id: u64) -> Value {
@@ -78,7 +83,7 @@ fn ok(id: u64) -> ResponseTemplate {
 async fn concurrent_requests_share_one_fetch() {
     let server = MockServer::start().await;
     mount(&server, 1, ok(1).set_delay(Duration::from_millis(200)), 1).await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[1]);
+    let details = details(&server, DetailConfig::default(), &[1]);
 
     let gets = (0..5).map(|_| {
         let details = details.clone();
@@ -93,7 +98,7 @@ async fn concurrent_requests_share_one_fetch() {
 async fn cached_clubs_are_not_fetched_again() {
     let server = MockServer::start().await;
     mount(&server, 1, ok(1), 1).await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[1]);
+    let details = details(&server, DetailConfig::default(), &[1]);
 
     assert!(details.cached(1).await.is_none());
     details.get(1, Priority::Interactive).await.unwrap();
@@ -112,7 +117,7 @@ async fn expired_clubs_are_fetched_again() {
         },
         ..DetailConfig::default()
     };
-    let (details, _loader) = details(&server, config, &[1]);
+    let details = details(&server, config, &[1]);
 
     details.get(1, Priority::Interactive).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -129,7 +134,7 @@ async fn failed_loads_are_not_cached() {
         .mount(&server)
         .await;
     mount(&server, 1, ok(1), 1).await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[1]);
+    let details = details(&server, DetailConfig::default(), &[1]);
 
     assert!(details.get(1, Priority::Interactive).await.is_err());
     assert!(details.cached(1).await.is_none());
@@ -148,7 +153,7 @@ async fn missing_club_ids_are_filled_in() {
         1,
     )
     .await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[1]);
+    let details = details(&server, DetailConfig::default(), &[1]);
 
     assert_eq!(
         details
@@ -164,7 +169,7 @@ async fn missing_club_ids_are_filled_in() {
 async fn loads_set_exact_medians_in_the_pool() {
     let server = MockServer::start().await;
     mount(&server, 1, ok(1), 1).await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[1, 2]);
+    let details = details(&server, DetailConfig::default(), &[1, 2]);
 
     details.get(1, Priority::Interactive).await.unwrap();
     let pool = details.pool().read().unwrap();
@@ -177,7 +182,7 @@ async fn loads_set_exact_medians_in_the_pool() {
 async fn a_new_pool_takes_cached_medians() {
     let server = MockServer::start().await;
     mount(&server, 1, ok(1), 1).await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[1]);
+    let details = details(&server, DetailConfig::default(), &[1]);
     details.get(1, Priority::Interactive).await.unwrap();
 
     let mut next = pool(&[1, 3]).read().unwrap().clone();
@@ -187,90 +192,12 @@ async fn a_new_pool_takes_cached_medians() {
 }
 
 #[tokio::test]
-async fn background_loader_fetches_queued_clubs_once() {
-    let server = MockServer::start().await;
-    mount(&server, 1, ok(1), 1).await;
-    mount(&server, 2, ok(2), 1).await;
-    let (details, loader) = details(&server, DetailConfig::default(), &[1, 2]);
-    let task = tokio::spawn(loader.run());
-
-    assert!(details.queue(1));
-    assert!(!details.queue(1));
-    assert!(details.queue(2));
-    for _ in 0..100 {
-        if details.queued() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(details.queued(), 0);
-    assert!(details.cached(2).await.is_some());
-    assert!(!details.queue(1));
-    task.abort();
-}
-
-#[tokio::test]
-async fn background_failures_leave_the_queue() {
-    let server = MockServer::start().await;
-    mount(&server, 1, ResponseTemplate::new(500), 1).await;
-    let (details, loader) = details(&server, DetailConfig::default(), &[1]);
-    let task = tokio::spawn(loader.run());
-
-    assert!(details.queue(1));
-    for _ in 0..100 {
-        if details.queued() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(details.queued(), 0);
-    assert!(details.cached(1).await.is_none());
-    task.abort();
-}
-
-#[tokio::test]
-async fn visitors_go_before_background_loads() {
-    let server = MockServer::start().await;
-    for id in 1..=4 {
-        mount(&server, id, ok(id), 1).await;
-    }
-    let client = client(&server, Duration::from_millis(200));
-    let (details, loader) = ClubDetails::new(&client, pool(&[1, 2, 3, 4]), DetailConfig::default());
-    let task = tokio::spawn(loader.run());
-
-    for id in 1..=3 {
-        assert!(details.queue(id));
-    }
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    details.get(4, Priority::Interactive).await.unwrap();
-    for _ in 0..200 {
-        if details.queued() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    task.abort();
-
-    let order: Vec<String> = server
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .map(|r| r.url.query().unwrap_or_default().to_owned())
-        .collect();
-    assert_eq!(
-        order,
-        vec!["circle_id=1", "circle_id=4", "circle_id=2", "circle_id=3"]
-    );
-}
-
-#[tokio::test]
 async fn cached_clubs_outside_the_pool_are_left_out() {
     let server = MockServer::start().await;
     for id in 1..=3 {
         mount(&server, id, ok(id), 1).await;
     }
-    let (details, _loader) = details(&server, DetailConfig::default(), &[1, 2, 3]);
+    let details = details(&server, DetailConfig::default(), &[1, 2, 3]);
     for id in [3, 1, 2] {
         details.get(id, Priority::Interactive).await.unwrap();
     }
@@ -291,11 +218,8 @@ async fn cached_clubs_outside_the_pool_are_left_out() {
 #[tokio::test]
 async fn debug_shows_counts_only() {
     let server = MockServer::start().await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[]);
-    assert_eq!(
-        format!("{details:?}"),
-        "ClubDetails { cached: 0, queued: 0, .. }"
-    );
+    let details = details(&server, DetailConfig::default(), &[]);
+    assert_eq!(format!("{details:?}"), "ClubDetails { cached: 0, .. }");
 }
 
 #[tokio::test]
@@ -309,13 +233,12 @@ async fn months_are_cached_separately() {
         .mount(&server)
         .await;
     mount(&server, 1, ok(1), 1).await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[1]);
+    let details = details(&server, DetailConfig::default(), &[1]);
 
     details.get(1, Priority::Interactive).await.unwrap();
     details.set_period(Some((2026, 2)));
     assert!(details.cached(1).await.is_none());
     assert!(details.cached_in_pool().is_empty());
-    assert!(details.queue(1));
 
     details.get(1, Priority::Interactive).await.unwrap();
     assert_eq!(details.cached_in_pool().len(), 1);
@@ -327,7 +250,7 @@ async fn months_are_cached_separately() {
 async fn loads_from_an_old_month_leave_the_pool_alone() {
     let server = MockServer::start().await;
     mount(&server, 1, ok(1).set_delay(Duration::from_millis(200)), 1).await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[1]);
+    let details = details(&server, DetailConfig::default(), &[1]);
 
     let loading = {
         let details = details.clone();
@@ -359,7 +282,7 @@ fn detail_with(id: u64, name: &str, gain: i64, last_updated: Option<&str>) -> Re
 }
 
 #[tokio::test]
-async fn refresh_replaces_a_cached_club() {
+async fn storing_a_fetched_club_replaces_the_cached_one() {
     let server = MockServer::start().await;
     Mock::given(path("/api/v4/circles"))
         .and(query_param("circle_id", "900000401"))
@@ -372,7 +295,7 @@ async fn refresh_replaces_a_cached_club() {
         .respond_with(detail_with(900000401, "After", 2_000, None))
         .mount(&server)
         .await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[900000401]);
+    let details = details(&server, DetailConfig::default(), &[900000401]);
 
     assert_eq!(
         details
@@ -382,11 +305,10 @@ async fn refresh_replaces_a_cached_club() {
             .name,
         "Before"
     );
-    let refreshed = details
-        .refresh(900000401, Priority::Background)
-        .await
-        .unwrap();
-    assert_eq!(refreshed.name, "After");
+    let (stored, _) = details
+        .store_fetched(900000401, fetched(&server, 900000401).await)
+        .await;
+    assert_eq!(stored.name, "After");
     assert_eq!(
         details
             .get(900000401, Priority::Interactive)
@@ -400,30 +322,6 @@ async fn refresh_replaces_a_cached_club() {
         Some(2_000.0)
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn a_failed_refresh_keeps_the_cached_club() {
-    let server = MockServer::start().await;
-    Mock::given(path("/api/v4/circles"))
-        .and(query_param("circle_id", "900000402"))
-        .respond_with(detail_with(900000402, "Kept", 1_000, None))
-        .up_to_n_times(1)
-        .mount(&server)
-        .await;
-    Mock::given(path("/api/v4/circles"))
-        .and(query_param("circle_id", "900000402"))
-        .respond_with(ResponseTemplate::new(500))
-        .mount(&server)
-        .await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[900000402]);
-
-    details.get(900000402, Priority::Interactive).await.unwrap();
-    details
-        .refresh(900000402, Priority::Background)
-        .await
-        .unwrap_err();
-    assert_eq!(details.cached(900000402).await.unwrap().name, "Kept");
 }
 
 #[tokio::test]
@@ -443,7 +341,7 @@ async fn remembers_when_uma_moe_last_updated_a_club() {
         1,
     )
     .await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[900000403, 900000404]);
+    let details = details(&server, DetailConfig::default(), &[900000403, 900000404]);
 
     assert_eq!(details.last_updated(900000403).await, None);
     details.get(900000403, Priority::Interactive).await.unwrap();
@@ -475,7 +373,7 @@ async fn details_uma_moe_has_not_updated_are_checked_again() {
         2,
     )
     .await;
-    let (details, _loader) = details(&server, recheck(100), &[1]);
+    let details = details(&server, recheck(100), &[1]);
 
     details.get(1, Priority::Interactive).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -494,7 +392,7 @@ async fn details_stay_cached_until_uma_moes_next_update() {
         1,
     )
     .await;
-    let (details, _loader) = details(&server, recheck(100), &[1]);
+    let details = details(&server, recheck(100), &[1]);
 
     details.get(1, Priority::Interactive).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -520,11 +418,7 @@ fn month_detail(month: u32, per_day: i64, days: usize) -> ResponseTemplate {
 #[tokio::test]
 async fn a_new_month_blends_in_last_months_paces() {
     let server = MockServer::start().await;
-    let config = DetailConfig {
-        refresher: true,
-        ..DetailConfig::default()
-    };
-    let (details, _loader) = details(&server, config, &[1]);
+    let details = details(&server, DetailConfig::default(), &[1]);
     Mock::given(path("/api/v4/circles"))
         .respond_with(month_detail(2, 2_000_000, 28))
         .up_to_n_times(1)
@@ -536,7 +430,7 @@ async fn a_new_month_blends_in_last_months_paces() {
         .respond_with(month_detail(3, 4_000_000, 2))
         .mount(&server)
         .await;
-    let march = details.refresh(1, Priority::Interactive).await.unwrap();
+    let (march, _) = details.store_fetched(1, fetched(&server, 1).await).await;
 
     // One gain against k = 1: half this month's 4M, half last month's 2M.
     assert!(march.members.iter().all(|m| m.prior == Some(2_000_000.0)));
@@ -550,10 +444,21 @@ async fn a_new_month_blends_in_last_months_paces() {
 #[tokio::test]
 async fn later_in_the_month_details_have_no_priors() {
     let server = MockServer::start().await;
-    let (details, _loader) = details(&server, DetailConfig::default(), &[1]);
+    let details = details(&server, DetailConfig::default(), &[1]);
     mount(&server, 1, month_detail(3, 4_000_000, 6), 1).await;
 
     let club = details.get(1, Priority::Interactive).await.unwrap();
     assert!(club.members.iter().all(|m| m.prior.is_none()));
     assert_eq!(club_median(&club), Some(4_000_000.0));
+}
+
+#[tokio::test]
+async fn forgotten_clubs_leave_the_cache() {
+    let server = MockServer::start().await;
+    mount(&server, 1, ok(1), 1).await;
+    let details = details(&server, DetailConfig::default(), &[1]);
+
+    details.get(1, Priority::Interactive).await.unwrap();
+    details.forget(1).await;
+    assert!(details.cached(1).await.is_none());
 }

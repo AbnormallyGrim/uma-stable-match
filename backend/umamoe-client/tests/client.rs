@@ -4,15 +4,14 @@ use std::time::{Duration, Instant};
 
 use uma_stable_match_scoring::{Club, JoinStyle};
 use uma_stable_match_umamoe_client::{
-    ApiKey, CircleRequest, CircleSort, Client, ClientConfig, Error, GainsSort, ListCirclesRequest,
-    Priority, RankingsGainsRequest, RankingsMonthlyRequest, RetryConfig, SortDir, StatusCode,
+    ApiKey, CircleRequest, Client, ClientConfig, Error, GainsSort, Priority, RankingsGainsRequest,
+    RankingsMonthlyRequest, RetryConfig, StatusCode,
 };
 use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const KEY: &str = "test-key";
 const CIRCLE: &str = include_str!("fixtures/circle.json");
-const CIRCLE_LIST: &str = include_str!("fixtures/circle_list.json");
 const GAINS: &str = include_str!("fixtures/gains.json");
 const PROFILE: &str = include_str!("fixtures/profile.json");
 
@@ -95,59 +94,6 @@ async fn rejects_invalid_month_without_a_request() {
     let request = CircleRequest::by_circle_id(1).for_month(2026, 13);
     let error = client(&server).circle(&request).await.unwrap_err();
     assert!(matches!(error, Error::InvalidRequest(_)));
-}
-
-#[tokio::test]
-async fn lists_circles_with_filters() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/v4/circles/list"))
-        .and(query_param("page", "1"))
-        .and(query_param("limit", "2"))
-        .and(query_param("min_members", "20"))
-        .and(query_param("sort_by", "monthly_rank"))
-        .and(query_param("sort_dir", "asc"))
-        .and(query_param_is_missing("name"))
-        .and(header("x-api-key", KEY))
-        .respond_with(json(CIRCLE_LIST))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let request = ListCirclesRequest {
-        limit: Some(2),
-        min_members: Some(20),
-        sort_by: Some(CircleSort::MonthlyRank),
-        sort_dir: Some(SortDir::Asc),
-        ..Default::default()
-    }
-    .page(1);
-    let page = client(&server).list_circles(&request).await.unwrap();
-    assert_eq!(page.circles.len(), 2);
-    assert_eq!(page.total, 5);
-    assert!(page.has_next_page());
-    assert_eq!(
-        Club::from(page.circles[1].clone()).join_style,
-        Some(JoinStyle::Closed)
-    );
-}
-
-#[tokio::test]
-async fn default_list_request_sends_no_filters() {
-    let server = MockServer::start().await;
-    Mock::given(path("/api/v4/circles/list"))
-        .and(query_param_is_missing("page"))
-        .and(query_param_is_missing("limit"))
-        .and(query_param_is_missing("sort_by"))
-        .respond_with(json(CIRCLE_LIST))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    client(&server)
-        .list_circles(&ListCirclesRequest::default())
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
@@ -273,20 +219,20 @@ async fn retries_server_errors_then_succeeds() {
 #[tokio::test]
 async fn retries_rate_limited_requests() {
     let server = MockServer::start().await;
-    Mock::given(path("/api/v4/circles/list"))
+    Mock::given(path("/api/v4/rankings/gains"))
         .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
         .up_to_n_times(1)
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(json(CIRCLE_LIST))
+    Mock::given(path("/api/v4/rankings/gains"))
+        .respond_with(json(GAINS))
         .expect(1)
         .mount(&server)
         .await;
 
     client(&server)
-        .list_circles(&ListCirclesRequest::default())
+        .rankings_gains(&RankingsGainsRequest::default())
         .await
         .unwrap();
 }
@@ -371,8 +317,8 @@ fn rejects_invalid_config() {
 #[tokio::test]
 async fn requests_are_rate_limited() {
     let server = MockServer::start().await;
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(json(CIRCLE_LIST))
+    Mock::given(path("/api/v4/rankings/gains"))
+        .respond_with(json(GAINS))
         .expect(3)
         .mount(&server)
         .await;
@@ -383,7 +329,7 @@ async fn requests_are_rate_limited() {
     let start = Instant::now();
     for _ in 0..3 {
         client
-            .list_circles(&ListCirclesRequest::default())
+            .rankings_gains(&RankingsGainsRequest::default())
             .await
             .unwrap();
     }
@@ -393,8 +339,8 @@ async fn requests_are_rate_limited() {
 #[tokio::test]
 async fn clones_share_the_rate_limit() {
     let server = MockServer::start().await;
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(json(CIRCLE_LIST))
+    Mock::given(path("/api/v4/rankings/gains"))
+        .respond_with(json(GAINS))
         .expect(2)
         .mount(&server)
         .await;
@@ -403,9 +349,12 @@ async fn clones_share_the_rate_limit() {
     config.min_interval = Duration::from_millis(200);
     let client = Client::new(config).unwrap();
     let clone = client.clone();
-    let request = ListCirclesRequest::default();
+    let request = RankingsGainsRequest::default();
     let start = Instant::now();
-    let (a, b) = tokio::join!(client.list_circles(&request), clone.list_circles(&request));
+    let (a, b) = tokio::join!(
+        client.rankings_gains(&request),
+        clone.rankings_gains(&request)
+    );
     a.unwrap();
     b.unwrap();
     assert!(start.elapsed() >= Duration::from_millis(200));
@@ -414,8 +363,8 @@ async fn clones_share_the_rate_limit() {
 #[tokio::test]
 async fn interactive_requests_go_before_queued_background_ones() {
     let server = MockServer::start().await;
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(json(CIRCLE_LIST))
+    Mock::given(path("/api/v4/rankings/gains"))
+        .respond_with(json(GAINS))
         .expect(3)
         .mount(&server)
         .await;
@@ -435,7 +384,7 @@ async fn interactive_requests_go_before_queued_background_ones() {
         let client = background.clone();
         tasks.push(tokio::spawn(async move {
             client
-                .list_circles(&ListCirclesRequest::default().page(page))
+                .rankings_gains(&RankingsGainsRequest::default().page(page))
                 .await
                 .unwrap();
         }));
@@ -460,10 +409,10 @@ async fn interactive_requests_go_before_queued_background_ones() {
     assert_eq!(
         paths,
         vec![
-            "/api/v4/circles/list",
+            "/api/v4/rankings/gains",
             "/api/v4/circles",
-            "/api/v4/circles/list",
-            "/api/v4/circles/list",
+            "/api/v4/rankings/gains",
+            "/api/v4/rankings/gains",
         ]
     );
 }
@@ -479,13 +428,13 @@ fn clients_default_to_interactive() {
 #[tokio::test]
 async fn retry_after_pauses_other_requests_too() {
     let server = MockServer::start().await;
-    Mock::given(path("/api/v4/circles/list"))
+    Mock::given(path("/api/v4/rankings/gains"))
         .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
         .up_to_n_times(1)
         .mount(&server)
         .await;
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(json(CIRCLE_LIST))
+    Mock::given(path("/api/v4/rankings/gains"))
+        .respond_with(json(GAINS))
         .mount(&server)
         .await;
     Mock::given(path("/api/v4/circles"))
@@ -506,7 +455,7 @@ async fn retry_after_pauses_other_requests_too() {
     let started = Instant::now();
     let listing = tokio::spawn(async move {
         interactive
-            .list_circles(&ListCirclesRequest::default())
+            .rankings_gains(&RankingsGainsRequest::default())
             .await
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -547,21 +496,21 @@ async fn background_requests_wait_out_a_long_retry_after() {
 #[tokio::test]
 async fn retry_after_is_waited_out_in_full_by_default() {
     let server = MockServer::start().await;
-    Mock::given(path("/api/v4/circles/list"))
+    Mock::given(path("/api/v4/rankings/gains"))
         .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
         .up_to_n_times(1)
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(json(CIRCLE_LIST))
+    Mock::given(path("/api/v4/rankings/gains"))
+        .respond_with(json(GAINS))
         .expect(1)
         .mount(&server)
         .await;
 
     let started = Instant::now();
     client(&server)
-        .list_circles(&ListCirclesRequest::default())
+        .rankings_gains(&RankingsGainsRequest::default())
         .await
         .unwrap();
     assert!(started.elapsed() >= Duration::from_millis(900));
@@ -597,8 +546,8 @@ async fn requests_with_a_max_pause_are_not_sent_during_a_longer_pause() {
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(json(CIRCLE_LIST))
+    Mock::given(path("/api/v4/rankings/gains"))
+        .respond_with(json(GAINS))
         .expect(0)
         .mount(&server)
         .await;
@@ -609,7 +558,7 @@ async fn requests_with_a_max_pause_are_not_sent_during_a_longer_pause() {
         .await
         .unwrap_err();
     let error = visitor
-        .list_circles(&ListCirclesRequest::default())
+        .rankings_gains(&RankingsGainsRequest::default())
         .await
         .unwrap_err();
     assert!(matches!(error, Error::RateLimited { retry_in } if retry_in > Duration::from_secs(50)));

@@ -1,6 +1,6 @@
 # uma-stable-match-umamoe-client
 
-An async client for the [uma.moe](https://uma.moe) API v4. It fetches Umamusume: Pretty Derby club and member fan data and converts it into the types used by [`uma-stable-match-scoring`](../scoring/README.md).
+An async client for the [uma.moe](https://uma.moe) API v4. It looks up Umamusume: Pretty Derby trainers and their clubs, one at a time, and converts the club data into the types used by [`uma-stable-match-scoring`](../scoring/README.md).
 
 This is an unofficial client. It isn't affiliated with uma.moe or Cygames.
 
@@ -8,29 +8,17 @@ This is an unofficial client. It isn't affiliated with uma.moe or Cygames.
 
 ```rust,no_run
 use uma_stable_match_scoring::Club;
-use uma_stable_match_umamoe_client::{
-    ApiKey, CircleRequest, CircleSort, Client, ClientConfig, ListCirclesRequest, SortDir,
-};
+use uma_stable_match_umamoe_client::{ApiKey, CircleRequest, Client, ClientConfig};
 
 # async fn run() -> Result<(), uma_stable_match_umamoe_client::Error> {
 // Read the key from your environment or config; never hard-code it.
 let key = std::env::var("UMAMOE_API_KEY").expect("UMAMOE_API_KEY is set");
 let client = Client::new(ClientConfig::new(ApiKey::new(key)))?;
 
-// One page of clubs, best monthly rank first.
-let request = ListCirclesRequest {
-    sort_by: Some(CircleSort::MonthlyRank),
-    sort_dir: Some(SortDir::Asc),
-    ..Default::default()
-};
-let page = client.list_circles(&request).await?;
-
-// Full details and member fan data for one club, ready for scoring.
-if let Some(circle) = page.circles.first() {
-    let response = client.circle(&CircleRequest::by_circle_id(circle.circle_id)).await?;
-    let club = Club::from(response);
-    println!("{} has {} member snapshots", club.name, club.members.len());
-}
+// The club a trainer belongs to, with its members' fan data, ready for scoring.
+let response = client.circle(&CircleRequest::by_viewer_id(100000001)).await?;
+let club = Club::from(response);
+println!("{} has {} member snapshots", club.name, club.members.len());
 # Ok(())
 # }
 ```
@@ -40,14 +28,11 @@ if let Some(circle) = page.circles.first() {
 | Method                     | Endpoint                                | Returns                                                                                            |
 | -------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `Client::circle`           | `GET /api/v4/circles`                   | `CircleResponse`: a club, its members' daily fans and its tier                                     |
-| `Client::list_circles`     | `GET /api/v4/circles/list`              | `CircleListResponse`: one page of clubs, without members or tier                                   |
 | `Client::rankings_gains`   | `GET /api/v4/rankings/gains`            | `GainsRankingsResponse`: one page of trainers' fan gains over the last 3, 7 and 30 days            |
 | `Client::rankings_monthly` | `GET /api/v4/rankings/monthly`          | `MonthlyRankingsResponse`: one page of a month's fan rankings, with each trainer's club that month |
 | `Client::profile`          | `GET /api/v4/user/profile/{account_id}` | `ProfileResponse`: a trainer's name, profile comment and current club                              |
 
 `CircleRequest` looks a club up by `circle_id` or by a member's `viewer_id`. A `viewer_id` lookup returns the trainer's oldest club in uma.moe's records once they've changed clubs, so it can miss their current club; `rankings_monthly` gives the club for a given month. Without `for_month`, the API returns the current game month, which starts on the 2nd (JST). A month outside 1 to 12 is rejected before any request is sent.
-
-`ListCirclesRequest` filters by name, minimum members and worst monthly rank, and sorts by name, member count, monthly rank or monthly points. Fields left as `None` aren't sent, so the API's defaults apply. Pages start at 0: use `has_next_page` on the response and `ListCirclesRequest::page` to walk them.
 
 `RankingsGainsRequest` sorts by 3-, 7- or 30-day gain and pages the same way, up to 100 trainers per page. The gains are rolling windows that cross month boundaries, so they're still available in the first days of a game month. `query` matches a trainer ID exactly but also matches parts of trainer and club names, so a search for an ID can return other trainers too. Use `GainsRankingsResponse::viewer` to pick the exact one:
 
@@ -72,7 +57,6 @@ assert_eq!(me.gain_7d, Some(14_000_000));
 | Type                      | Endpoint                                                                    |
 | ------------------------- | --------------------------------------------------------------------------- |
 | `CircleResponse`          | `GET /api/v4/circles`: a club, its members' daily fans and its tier         |
-| `CircleListResponse`      | `GET /api/v4/circles/list`: one page of clubs, without members or tier      |
 | `GainsRankingsResponse`   | `GET /api/v4/rankings/gains`: one page of `GainsRanking` rows               |
 | `MonthlyRankingsResponse` | `GET /api/v4/rankings/monthly`: one page of `MonthlyRanking` rows           |
 | `ProfileResponse`         | `GET /api/v4/user/profile/{account_id}`: a trainer's name, comment and club |
@@ -84,7 +68,7 @@ The types follow the uma.moe OpenAPI schema but are lenient. Missing fields take
 | From             | To               | Notes                                                             |
 | ---------------- | ---------------- | ----------------------------------------------------------------- |
 | `CircleResponse` | `Club`           | Includes members and tier (`club_rank`)                           |
-| `Circle`         | `Club`           | No members or tier, because the list endpoint doesn't return them |
+| `Circle`         | `Club`           | No members or tier                                                |
 | `CircleMember`   | `MemberSnapshot` | `daily_fans` is passed through unchanged                          |
 
 A code that is out of range or unknown becomes `None`. This covers negative counts, join styles other than 1 to 3, and tiers above 255.
@@ -105,7 +89,7 @@ The key is sent as the `X-API-Key` header and marked sensitive. `ApiKey`, `Clien
 
 ## Rate limiting
 
-Requests are spaced at least `min_interval` apart (500 ms by default). Retries count too. All clones of a `Client` share one limiter, so a scanner running many tasks still sends one request per slot. Idle time isn't saved up for bursts. Set `min_interval` to zero to turn the limit off.
+Requests are spaced at least `min_interval` apart (500 ms by default). Retries count too. All clones of a `Client` share one limiter, so many tasks sharing a client still send one request per slot. Idle time isn't saved up for bursts. Set `min_interval` to zero to turn the limit off.
 
 Each client sends its requests in one of two lanes:
 

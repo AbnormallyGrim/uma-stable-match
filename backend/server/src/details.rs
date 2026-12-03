@@ -1,26 +1,25 @@
-//! Shared club detail cache and background loader.
+//! Club detail cache, read from the shared cache and stored by whoever fetches a club.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
 use moka::future::Cache;
 use moka::Expiry;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
 use tracing::field::Empty;
 use tracing::{Instrument, Span};
 use uma_stable_match_scoring::{Club, MemberSnapshot};
-use uma_stable_match_umamoe_client::{Circle, CircleRequest, Priority};
+use uma_stable_match_umamoe_client::{Circle, CircleRequest, CircleResponse, Priority};
 
 use crate::calibration::club_median;
 use crate::pool::{last_month_rate, ClubPool, Period};
 use crate::priors::{data_days, data_period, month_label, Priors, CLUB_BLEND_DAYS};
-use crate::refresher::{utc_now, RefreshConfig, RefreshStatus, Refresher, Refreshing, Tier};
 use crate::scanner::ScanConfig;
 use crate::shared::{club_key, SharedCache};
 use crate::source::{Source, SourceError};
+use crate::timing::{utc_now, RefreshConfig};
 use crate::traces::in_trace;
 
 /// The club pool, shared between requests and the detail cache.
@@ -41,35 +40,23 @@ const KEEP_MEDIANS: Duration = Duration::from_secs(4 * 24 * 60 * 60);
 pub struct DetailConfig {
     /// Most bytes of club details kept in the cache, as weighed by [`club_weight`].
     pub max_bytes: u64,
-    /// Most clubs waiting for a background load.
-    pub queue_size: usize,
-    /// When each club is next refreshed. Details expire from memory then, and stay in the shared
-    /// cache a day longer.
+    /// When each stored club is next due. Details stay in the shared cache a day longer.
     pub refresh: RefreshConfig,
-    /// Whether a [`Refresher`] runs. Without a shared cache, details then stay in memory until it
-    /// replaces them; with one, the schedule is shared and they expire when due.
-    pub refresher: bool,
-    /// The scan window whose clubs are refreshed. Names the shared schedule.
+    /// The scan window, which marks the lower-range clubs.
     pub scan: ScanConfig,
-    /// Whether a club in the shared cache is served whatever its age, leaving refreshes to another
-    /// instance. For serve-only instances.
-    pub serve_stored: bool,
 }
 
 impl Default for DetailConfig {
     fn default() -> Self {
         Self {
             max_bytes: 32 * 1024 * 1024,
-            queue_size: 1_000,
             refresh: RefreshConfig::default(),
-            refresher: false,
             scan: ScanConfig::default(),
-            serve_stored: false,
         }
     }
 }
 
-/// Shared, single-flight cache of club details. Clones share one cache and queue.
+/// Shared, single-flight cache of club details. Clones share one cache.
 #[derive(Clone)]
 pub struct ClubDetails {
     inner: Arc<Inner>,
@@ -85,13 +72,9 @@ struct Inner {
     pool: SharedPool,
     listed: RwLock<HashMap<u64, Circle>>,
     listing: RwLock<Option<(SystemTime, Option<String>)>>,
-    queued: Mutex<HashSet<u64>>,
-    sender: mpsc::Sender<u64>,
     shared: SharedCache,
     timing: RefreshConfig,
     scan: ScanConfig,
-    refreshing: Option<Arc<Refreshing>>,
-    serve_stored: bool,
 }
 
 #[derive(Clone)]
@@ -119,22 +102,32 @@ pub fn club_weight(club: &Club) -> u32 {
     u32::try_from(bytes).unwrap_or(u32::MAX)
 }
 
-#[derive(Serialize, Deserialize)]
-struct Stored {
-    club: Club,
-    last_updated: Option<i64>,
+/// A club's details as stored in the shared cache under [`club_key`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredClub {
+    /// The club and its members.
+    pub club: Club,
+    /// When uma.moe last updated it, in Unix seconds.
+    pub last_updated: Option<i64>,
+    /// When it's next due for a refresh, in Unix milliseconds.
     #[serde(default)]
-    due_ms: Option<i64>,
+    pub due_ms: Option<i64>,
 }
 
-impl Stored {
-    fn is_current(&self, now: DateTime<Utc>) -> bool {
+impl StoredClub {
+    /// Whether it isn't due yet at `now`.
+    pub fn is_current(&self, now: DateTime<Utc>) -> bool {
         self.due_ms.is_some_and(|due| due > now.timestamp_millis())
+    }
+
+    /// When it's next due, if it says.
+    pub fn due(&self) -> Option<DateTime<Utc>> {
+        DateTime::from_timestamp_millis(self.due_ms?)
     }
 }
 
-impl From<Stored> for Entry {
-    fn from(stored: Stored) -> Self {
+impl From<StoredClub> for Entry {
+    fn from(stored: StoredClub) -> Self {
         Self {
             club: Arc::new(stored.club),
             last_updated: stored.last_updated,
@@ -143,15 +136,10 @@ impl From<Stored> for Entry {
     }
 }
 
-struct UntilDue {
-    keep: bool,
-}
+struct UntilDue;
 
 impl UntilDue {
     fn remaining(&self, entry: &Entry) -> Option<Duration> {
-        if self.keep {
-            return None;
-        }
         let left = entry.due_ms - utc_now().timestamp_millis();
         Some(Duration::from_millis(u64::try_from(left).unwrap_or(0)))
     }
@@ -178,48 +166,34 @@ impl Expiry<(u64, Option<Period>), Entry> for UntilDue {
     }
 }
 
-/// Loads queued clubs in the background lane. Run it once with [`BackgroundLoader::run`].
-pub struct BackgroundLoader {
-    details: ClubDetails,
-    receiver: mpsc::Receiver<u64>,
-}
-
 impl std::fmt::Debug for ClubDetails {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ClubDetails")
             .field("cached", &self.cached_clubs())
-            .field("queued", &self.queued())
             .finish_non_exhaustive()
     }
 }
 
 impl ClubDetails {
-    /// Builds the cache and the loader for its queue.
-    pub fn new(
-        source: impl Into<Source>,
-        pool: SharedPool,
-        config: DetailConfig,
-    ) -> (Self, BackgroundLoader) {
+    /// Builds the cache.
+    pub fn new(source: impl Into<Source>, pool: SharedPool, config: DetailConfig) -> Self {
         Self::with_shared(source, pool, config, SharedCache::none())
     }
 
-    /// Like [`ClubDetails::new`], checking `shared` before the source and storing each loaded club
-    /// in it.
+    /// Like [`ClubDetails::new`], reading clubs from `shared` before the source and storing each
+    /// fetched club in it.
     pub fn with_shared(
         source: impl Into<Source>,
         pool: SharedPool,
         config: DetailConfig,
         shared: SharedCache,
-    ) -> (Self, BackgroundLoader) {
+    ) -> Self {
         let cache = Cache::builder()
             .max_capacity(config.max_bytes)
             .weigher(|_, entry: &Entry| club_weight(&entry.club))
-            .expire_after(UntilDue {
-                keep: config.refresher && !shared.is_enabled(),
-            })
+            .expire_after(UntilDue)
             .build();
-        let (sender, receiver) = mpsc::channel(config.queue_size.max(1));
-        let details = Self {
+        Self {
             inner: Arc::new(Inner {
                 source: source.into(),
                 cache,
@@ -229,35 +203,20 @@ impl ClubDetails {
                 pool,
                 listed: RwLock::new(HashMap::new()),
                 listing: RwLock::new(None),
-                queued: Mutex::new(HashSet::new()),
                 timing: config.refresh,
                 scan: config.scan,
                 previous: Cache::builder()
                     .max_capacity(PREVIOUS_MONTH_CLUBS)
                     .time_to_live(PREVIOUS_MONTH_TTL)
                     .build(),
-                refreshing: config.refresher.then(|| {
-                    Arc::new(Refreshing::new(
-                        config.refresh,
-                        shared.schedules(&config.scan),
-                    ))
-                }),
                 shared,
-                sender,
-                serve_stored: config.serve_stored,
             }),
-        };
-        let loader = BackgroundLoader {
-            details: details.clone(),
-            receiver,
-        };
-        (details, loader)
+        }
     }
 
-    /// A club's details, fetched in the given lane if they aren't cached. Concurrent calls for one
-    /// club share a single fetch. Failed fetches aren't cached. A shared copy past its next refresh
-    /// is fetched again, but still served if that fetch fails, or straight away with
-    /// [`DetailConfig::serve_stored`].
+    /// A club's details, from memory, else the shared cache whatever their age, else fetched in
+    /// the given lane. Concurrent calls for one club share a single fetch. Failed fetches aren't
+    /// cached.
     pub async fn get(
         &self,
         circle_id: u64,
@@ -282,51 +241,19 @@ impl ClubDetails {
             .cache
             .try_get_with((circle_id, period), async {
                 let key = club_key(circle_id, period);
-                let stale = match inner.shared.get::<Stored>(&key).await {
-                    Some(stored) if stored.is_current(utc_now()) => {
-                        count_detail("redis");
-                        record_median(inner, &stored.club, circle_id, period).await;
-                        return Ok(Entry::from(stored));
+                if let Some(mut stored) = inner.shared.get::<StoredClub>(&key).await {
+                    count_detail("redis");
+                    record_median(inner, &stored.club, circle_id, period).await;
+                    let now = utc_now();
+                    if !stored.is_current(now) {
+                        stored.due_ms = Some(recheck_at(inner, now));
                     }
-                    Some(mut stored) if inner.serve_stored => {
-                        count_detail("redis");
-                        record_median(inner, &stored.club, circle_id, period).await;
-                        stored.due_ms = Some(recheck_at(inner, utc_now()));
-                        return Ok(Entry::from(stored));
-                    }
-                    stale => stale,
-                };
-                match fetch(inner, circle_id, period, priority).await {
-                    Ok(entry) => Ok(entry),
-                    Err(error) => {
-                        let Some(mut stored) = stale else {
-                            return Err(error);
-                        };
-                        count_detail("stale");
-                        record_median(inner, &stored.club, circle_id, period).await;
-                        stored.due_ms = Some(recheck_at(inner, utc_now()));
-                        Ok(Entry::from(stored))
-                    }
+                    return Ok(Entry::from(stored));
                 }
+                fetch(inner, circle_id, period, priority).await
             })
             .await
             .map(|entry| entry.club)
-    }
-
-    /// Fetches a club's details in the given lane, even if cached, and replaces the cached copy.
-    /// On failure the cached copy stays.
-    pub async fn refresh(
-        &self,
-        circle_id: u64,
-        priority: Priority,
-    ) -> Result<Arc<Club>, Arc<SourceError>> {
-        let inner = &self.inner;
-        let period = self.period();
-        let entry = fetch(inner, circle_id, period, priority)
-            .await
-            .map_err(Arc::new)?;
-        inner.cache.insert((circle_id, period), entry.clone()).await;
-        Ok(entry.club)
     }
 
     /// When the source last updated a cached club, if it said.
@@ -335,71 +262,45 @@ impl ClubDetails {
         DateTime::from_timestamp(entry.last_updated?, 0)
     }
 
-    /// The refresher for this cache, if it has one. Run one per instance; with a shared cache, only
-    /// the instance holding the refresher lease refreshes.
-    pub fn refresher(&self) -> Option<Refresher> {
-        let refreshing = self.inner.refreshing.clone()?;
-        Some(Refresher::new(self.clone(), refreshing))
-    }
-
-    /// Whether this cache has a refresher.
-    pub fn refreshes(&self) -> bool {
-        self.inner.refreshing.is_some()
-    }
-
-    /// Whether searches leave clubs missing from the caches to another instance instead of
-    /// fetching them. See [`DetailConfig::serve_stored`].
-    pub fn serves_stored(&self) -> bool {
-        self.inner.serve_stored
-    }
-
-    /// When a scheduled club is next refreshed.
-    pub async fn next_refresh(&self, circle_id: u64) -> Option<DateTime<Utc>> {
-        self.inner.refreshing.as_ref()?.due_at(circle_id).await
-    }
-
-    /// Clubs on the refresh schedule.
-    pub async fn scheduled(&self) -> usize {
-        match &self.inner.refreshing {
-            Some(refreshing) => refreshing.len().await,
-            None => 0,
-        }
-    }
-
-    /// How current the scheduled clubs' details are. All zero without a refresher.
-    pub async fn refresh_status(&self) -> RefreshStatus {
-        let Some(refreshing) = &self.inner.refreshing else {
-            return RefreshStatus::default();
-        };
+    /// Stores a club fetched from the source: fills in missing club information from the listing,
+    /// blends in priors early in the month, records its exact median, and keeps it in memory and
+    /// the shared cache until a day past its next refresh. Returns the club and when it's due.
+    pub async fn store_fetched(
+        &self,
+        circle_id: u64,
+        response: CircleResponse,
+    ) -> (Arc<Club>, DateTime<Utc>) {
+        let inner = &self.inner;
         let period = self.period();
-        let cache = &self.inner.cache;
-        refreshing
-            .status(period, |id| cache.contains_key(&(id, period)), utc_now())
-            .await
+        count_detail(inner.source.name());
+        let entry = store(inner, circle_id, period, response).await;
+        let due = DateTime::from_timestamp_millis(entry.due_ms).unwrap_or_else(utc_now);
+        inner.cache.insert((circle_id, period), entry.clone()).await;
+        (entry.club, due)
     }
 
-    pub(crate) async fn schedule(&self, clubs: [Vec<(u64, u32)>; 3]) {
-        if let Some(refreshing) = &self.inner.refreshing {
-            let inner = &self.inner;
-            refreshing
-                .replace(clubs, |id| tier(inner, id), utc_now())
-                .await;
-        }
+    /// Drops a club from memory and the shared cache, such as one the source no longer has.
+    pub async fn forget(&self, circle_id: u64) {
+        let period = self.period();
+        self.inner.cache.invalidate(&(circle_id, period)).await;
+        self.inner.shared.delete(&club_key(circle_id, period)).await;
     }
 
-    pub(crate) async fn due(&self, circle_id: u64) -> Option<DateTime<Utc>> {
+    /// When a club is next due: from memory, else from the shared cache.
+    pub async fn due(&self, circle_id: u64) -> Option<DateTime<Utc>> {
         let period = self.period();
         let due_ms = match self.inner.cache.get(&(circle_id, period)).await {
             Some(entry) => entry.due_ms,
             None => {
                 let key = club_key(circle_id, period);
-                self.inner.shared.get::<Stored>(&key).await?.due_ms?
+                self.inner.shared.get::<StoredClub>(&key).await?.due_ms?
             }
         };
         DateTime::from_timestamp_millis(due_ms)
     }
 
-    pub(crate) fn listed_rank(&self, circle_id: u64) -> Option<u32> {
+    /// A club's monthly rank in the listing, if it's listed.
+    pub fn listed_rank(&self, circle_id: u64) -> Option<u32> {
         read(&self.inner.listed)
             .get(&circle_id)
             .and_then(|c| c.monthly_rank)
@@ -453,13 +354,12 @@ impl ClubDetails {
         let inner = &self.inner;
         let period = self.period();
         let keys: Vec<String> = ids.iter().map(|&id| club_key(id, period)).collect();
-        let found = inner.shared.get_many::<Stored>(&keys).await;
+        let found = inner.shared.get_many::<StoredClub>(&keys).await;
         let now = utc_now();
         let mut clubs = Vec::new();
         let mut medians = Vec::new();
         for (&circle_id, stored) in ids.iter().zip(found) {
-            let Some(mut stored) = stored.filter(|s| inner.serve_stored || s.is_current(now))
-            else {
+            let Some(mut stored) = stored else {
                 continue;
             };
             if !stored.is_current(now) {
@@ -511,30 +411,8 @@ impl ClubDetails {
         self.inner.priors.set_club_medians(period, medians);
     }
 
-    /// Queues a club for background loading. Returns `false` if it's cached, already queued, or the
-    /// queue is full.
-    pub fn queue(&self, circle_id: u64) -> bool {
-        if self.inner.cache.contains_key(&(circle_id, self.period())) {
-            return false;
-        }
-        let mut queued = lock(&self.inner.queued);
-        if !queued.insert(circle_id) {
-            return false;
-        }
-        if self.inner.sender.try_send(circle_id).is_err() {
-            queued.remove(&circle_id);
-            return false;
-        }
-        true
-    }
-
     pub(crate) async fn settle(&self) {
         self.inner.cache.run_pending_tasks().await;
-    }
-
-    /// Clubs queued or loading in the background.
-    pub fn queued(&self) -> usize {
-        lock(&self.inner.queued).len()
     }
 
     /// Approximate number of cached clubs.
@@ -547,7 +425,8 @@ impl ClubDetails {
         self.inner.cache.weighted_size()
     }
 
-    pub(crate) fn shared(&self) -> &SharedCache {
+    /// The shared cache clubs are read from and stored in.
+    pub fn shared(&self) -> &SharedCache {
         &self.inner.shared
     }
 
@@ -628,18 +507,6 @@ impl ClubDetails {
     }
 }
 
-impl BackgroundLoader {
-    /// Loads queued clubs for as long as the cache exists. Failures are logged.
-    pub async fn run(mut self) {
-        while let Some(circle_id) = self.receiver.recv().await {
-            if let Err(error) = self.details.get(circle_id, Priority::Background).await {
-                tracing::warn!(circle_id, origin = error.origin(), %error, "background club load failed");
-            }
-            lock(&self.details.inner.queued).remove(&circle_id);
-        }
-    }
-}
-
 async fn fetch(
     inner: &Inner,
     circle_id: u64,
@@ -650,7 +517,7 @@ async fn fetch(
     if let Some((year, month)) = period {
         request = request.for_month(year, month);
     }
-    let mut response = inner
+    let response = inner
         .source
         .club(&request, priority)
         .await
@@ -658,6 +525,15 @@ async fn fetch(
             count_detail("error");
         })?;
     count_detail(inner.source.name());
+    Ok(store(inner, circle_id, period, response).await)
+}
+
+async fn store(
+    inner: &Inner,
+    circle_id: u64,
+    period: Option<Period>,
+    mut response: CircleResponse,
+) -> Entry {
     if response.circle.circle_id == 0 {
         if let Some(listed) = read(&inner.listed).get(&circle_id) {
             response.circle = listed.clone();
@@ -685,9 +561,8 @@ async fn fetch(
     if inner.scan.is_lower(listed_rank(inner, circle_id)) {
         due += inner.timing.lower_delay;
     }
-    track(inner, circle_id, due).await;
     let keep = due.signed_duration_since(now).to_std().unwrap_or_default() + KEEP_AFTER_DUE;
-    let stored = Stored {
+    let stored = StoredClub {
         club,
         last_updated,
         due_ms: Some(due.timestamp_millis()),
@@ -696,7 +571,7 @@ async fn fetch(
         .shared
         .set(&club_key(circle_id, period), &stored, keep)
         .await;
-    Ok(Entry::from(stored))
+    Entry::from(stored)
 }
 
 // Early in a month a club's details roll over from last month's: keeps those members' paces as
@@ -706,7 +581,7 @@ async fn blend_in_priors(inner: &Inner, circle_id: u64, period: Option<Period>, 
         Some(entry) => Some(entry.club),
         None => inner
             .shared
-            .get::<Stored>(&club_key(circle_id, period))
+            .get::<StoredClub>(&club_key(circle_id, period))
             .await
             .map(|stored| Arc::new(stored.club)),
     };
@@ -726,39 +601,12 @@ async fn blend_in_priors(inner: &Inner, circle_id: u64, period: Option<Period>, 
         .await;
 }
 
-async fn track(inner: &Inner, circle_id: u64, due: DateTime<Utc>) {
-    let Some(refreshing) = &inner.refreshing else {
-        return;
-    };
-    let Some(tier) = tier(inner, circle_id) else {
-        return;
-    };
-    refreshing
-        .loaded(tier, circle_id, listed_rank(inner, circle_id), due)
-        .await;
-}
-
 fn listed_rank(inner: &Inner, circle_id: u64) -> u32 {
     read(&inner.listed)
         .get(&circle_id)
         .and_then(|c| c.monthly_rank)
         .and_then(|r| u32::try_from(r).ok())
         .unwrap_or(u32::MAX)
-}
-
-fn tier(inner: &Inner, circle_id: u64) -> Option<Tier> {
-    let pool = read(&inner.pool);
-    if !pool.contains(circle_id) {
-        None
-    } else if inner.scan.is_lower(listed_rank(inner, circle_id)) {
-        Some(Tier::Lower)
-    } else if pool.is_joinable(circle_id) {
-        Some(Tier::Joinable)
-    } else if pool.contains(circle_id) {
-        Some(Tier::Full)
-    } else {
-        None
-    }
 }
 
 // When a due copy served from the shared cache leaves memory, so a newer one is read.
@@ -804,10 +652,6 @@ fn is_listed_month(inner: &Inner, club: &Club) -> bool {
         (Some(listed), Some(period)) => listed == month_label(period),
         _ => true,
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {

@@ -1,6 +1,8 @@
 //! Tests that excluded trainers' searches stay out of search metrics. Each test records into its
 //! own local recorder. All data is made up.
 
+mod common;
+
 use std::time::Duration;
 
 use axum::body::Body;
@@ -9,7 +11,7 @@ use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use serde_json::json;
 use tower::ServiceExt;
 use uma_stable_match_server::{
-    router, scan, AppState, Cache, ClubDetails, DetailConfig, ExcludedTrainers, MatchSettings,
+    router, AppState, Cache, ClubDetails, DetailConfig, ExcludedTrainers, MatchSettings,
     PaceLookup, RateLimits, ScanConfig, SharedPool, DEFAULT_PACE_TTL,
 };
 use uma_stable_match_umamoe_client::{ApiKey, Client, ClientConfig, RetryConfig};
@@ -38,10 +40,6 @@ async fn state(server: &MockServer) -> AppState {
         "monthly_point": 20_000_000,
         "last_updated": "2026-03-19T15:00:00Z",
     });
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "circles": [circle] })))
-        .mount(server)
-        .await;
     Mock::given(path("/api/v4/circles"))
         .and(query_param("circle_id", CLUB.to_string()))
         .respond_with(
@@ -71,13 +69,13 @@ async fn state(server: &MockServer) -> AppState {
         ..ClientConfig::new(ApiKey::new("test-key"))
     })
     .unwrap();
-    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default()).0;
+    let details = ClubDetails::new(&client, SharedPool::default(), DetailConfig::default());
     let config = ScanConfig {
         rank_from: 1,
         rank_to: 10_000,
         ..ScanConfig::default()
     };
-    scan(&client, &details, &config).await.unwrap();
+    common::load_listing(&details, &Cache::new(), &[circle], &config).await;
     AppState {
         cache: Cache::new(),
         details,

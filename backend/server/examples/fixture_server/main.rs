@@ -1,20 +1,23 @@
 //! Starts the server with made-up fixture clubs instead of uma.moe, and a mock Discord when
-//! Discord is set up, for end-to-end tests. See the server README.
+//! Discord is set up, for end-to-end tests. The clubs are stored and published in Redis first. See
+//! the server README.
 
 mod discord;
 
 use std::collections::HashMap;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use uma_stable_match_server::{
-    init_logging, run, ClubSource, Config, LogFormat, Source, SourceError, SourceFuture,
+    init_logging, install, run, ClubDetails, ClubSource, Config, DetailConfig, LogFormat,
+    PublishedScan, ScanKeys, SharedCache, SharedPool, Source, SourceError, SourceFuture,
 };
 use uma_stable_match_umamoe_client::{
-    Circle, CircleListResponse, CircleLookup, CircleMember, CircleRequest, CircleResponse,
-    GainsRankingsResponse, ListCirclesRequest, MonthlyRanking, MonthlyRankingsResponse, Priority,
-    ProfileAlltime, ProfileCircle, ProfileFanHistory, ProfileResponse, ProfileTrainer,
-    RankingsGainsRequest, RankingsMonthlyRequest,
+    Circle, CircleLookup, CircleMember, CircleRequest, CircleResponse, GainsRankingsResponse,
+    MonthlyRanking, MonthlyRankingsResponse, Priority, ProfileAlltime, ProfileCircle,
+    ProfileFanHistory, ProfileResponse, ProfileTrainer, RankingsGainsRequest,
+    RankingsMonthlyRequest,
 };
 
 /// Number of fixture clubs.
@@ -117,25 +120,6 @@ impl ClubSource for Fixtures {
         Box::pin(async move { result })
     }
 
-    fn list_clubs<'a>(
-        &'a self,
-        request: &'a ListCirclesRequest,
-    ) -> SourceFuture<'a, CircleListResponse> {
-        let first = request.page.unwrap_or(0) == 0;
-        let response = CircleListResponse {
-            circles: if first {
-                self.clubs.iter().map(|c| c.circle.clone()).collect()
-            } else {
-                Vec::new()
-            },
-            total: CLUBS as i64,
-            page: i64::from(request.page.unwrap_or(0)),
-            limit: CLUBS as i64,
-            total_pages: 1,
-        };
-        Box::pin(async move { Ok(response) })
-    }
-
     fn rankings_monthly<'a>(
         &'a self,
         request: &'a RankingsMonthlyRequest,
@@ -202,6 +186,47 @@ impl ClubSource for Fixtures {
     }
 }
 
+/// How long the published fixture scan stays current.
+const PUBLISHED_FOR: Duration = Duration::from_secs(24 * 3600);
+
+/// Stores every fixture club in Redis and publishes them as the current scan. Does nothing without
+/// `REDIS_URL`.
+async fn seed(config: &Config, source: &Source, clubs: &[CircleResponse]) -> Result<(), String> {
+    let (Some(url), Some(secret)) = (&config.redis_url, &config.redis_key_secret) else {
+        tracing::warn!("REDIS_URL isn't set, so the fixture clubs aren't served");
+        return Ok(());
+    };
+    let shared = SharedCache::connect(url, secret.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    let details = ClubDetails::with_shared(
+        source.clone(),
+        SharedPool::default(),
+        DetailConfig {
+            scan: config.scan,
+            ..DetailConfig::default()
+        },
+        shared.clone(),
+    );
+    let rows: Vec<Circle> = clubs.iter().map(|club| club.circle.clone()).collect();
+    install(&details, rows.clone(), &config.scan);
+    for club in clubs {
+        details
+            .store_fetched(club.circle.circle_id, club.clone())
+            .await;
+    }
+    let keys = ScanKeys::new(&config.scan);
+    let id = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .to_string();
+    let published = PublishedScan { outcome: Ok(rows) };
+    shared.set(&keys.latest, &published, PUBLISHED_FOR).await;
+    shared.set(&keys.fresh, &id, PUBLISHED_FOR).await;
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     init_logging(LogFormat::from_env().unwrap_or_default(), None);
@@ -232,8 +257,15 @@ async fn main() -> ExitCode {
             }
         }
     }
+    let fixtures = Fixtures::new(comments);
+    let clubs = fixtures.clubs.clone();
+    let source = Source::new(fixtures);
+    if let Err(error) = seed(&config, &source, &clubs).await {
+        tracing::error!("could not store the fixture clubs in Redis: {error}");
+        return ExitCode::FAILURE;
+    }
     tracing::info!(clubs = CLUBS, "serving fixture clubs");
-    match run(&config, Source::new(Fixtures::new(comments))).await {
+    match run(&config, source).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("{error}");

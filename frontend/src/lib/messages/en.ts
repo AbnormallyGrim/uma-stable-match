@@ -31,6 +31,9 @@ export const en = {
   'releases.change.improved': 'Improved',
   'releases.change.fixed': 'Fixed',
 
+  'releases.outage.title': 'Fixed club searches after the recent outage',
+  'releases.outage.body':
+    'Club searches and club pages work normally again. We apologize for any inconvenience caused and we thank you for your patience.',
   'releases.quickApply.title': 'Apply to clubs with Quick Apply',
   'releases.quickApply.body':
     'Sign in with Discord and apply to any club that has the bot with one click, then follow your applications under Applications.',

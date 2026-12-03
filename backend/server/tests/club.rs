@@ -1,16 +1,17 @@
 //! Club page route tests against a mock server. All data is made up.
 
+mod common;
+
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use tokio::sync::watch;
 use tower::ServiceExt;
 use uma_stable_match_server::{
-    router, run_scheduler, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceLookup,
-    RateLimits, ScanConfig, SharedPool, DEFAULT_PACE_TTL,
+    router, AppState, Cache, ClubDetails, DetailConfig, MatchSettings, PaceLookup, RateLimits,
+    ScanConfig, SharedPool, DEFAULT_PACE_TTL,
 };
 use uma_stable_match_umamoe_client::{ApiKey, Client, ClientConfig, RetryConfig};
 use wiremock::matchers::{path, query_param};
@@ -85,12 +86,7 @@ fn home_club() -> Value {
 }
 
 async fn scanned(server: &MockServer, detail: Value) -> AppState {
-    Mock::given(path("/api/v4/circles/list"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(json!({ "circles": [detail["circle"]] })),
-        )
-        .mount(server)
-        .await;
+    let listing = json!([detail["circle"]]);
     Mock::given(path("/api/v4/circles"))
         .and(query_param("circle_id", "1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(detail))
@@ -110,26 +106,14 @@ async fn scanned(server: &MockServer, detail: Value) -> AppState {
         client(server),
         SharedPool::default(),
         DetailConfig::default(),
+    );
+    common::load_listing(
+        &details,
+        &cache,
+        listing.as_array().unwrap(),
+        &ScanConfig::default(),
     )
-    .0;
-    let (stop, stopped) = watch::channel(false);
-    let handle = tokio::spawn(run_scheduler(
-        client(server),
-        details.clone(),
-        ScanConfig::default(),
-        Some(Duration::from_secs(3600)),
-        cache.clone(),
-        stopped,
-    ));
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while cache.snapshot().is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("scan did not finish");
-    stop.send(true).unwrap();
-    handle.await.unwrap();
+    .await;
     AppState {
         cache,
         details,

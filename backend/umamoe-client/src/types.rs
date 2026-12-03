@@ -183,29 +183,6 @@ pub struct ProfileResponse {
     pub fan_history: Option<ProfileFanHistory>,
 }
 
-/// Response from `GET /api/v4/circles/list`.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct CircleListResponse {
-    /// Clubs on this page.
-    pub circles: Vec<Circle>,
-    /// Total matching clubs.
-    pub total: i64,
-    /// Page number (0-indexed).
-    pub page: i64,
-    /// Page size.
-    pub limit: i64,
-    /// Total pages.
-    pub total_pages: i64,
-}
-
-impl CircleListResponse {
-    /// Whether a later page exists.
-    pub fn has_next_page(&self) -> bool {
-        self.page + 1 < self.total_pages
-    }
-}
-
 /// A trainer's rolling fan gains. Missing fields take their default.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
