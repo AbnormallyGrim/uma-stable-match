@@ -45,6 +45,8 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 | `SITE_DIR` | none | Required with `SITE_HOST`: the website's files, with an `index.html` |
 | `REDIS_URL` | none | A `redis://` or `rediss://` URL of the Redis that holds the published scans and stored clubs. Unset, there are no clubs to serve. See [Shared cache](#shared-cache) |
 | `REDIS_KEY_SECRET` | none | Required with `REDIS_URL`: at least 32 characters, the same on every instance. Keys the hash that replaces trainer IDs in Redis |
+| `DATA_SERVICE_URL` | none | An `http://` or `https://` URL of the private data service, asked for clubs before Redis. Set with `DATA_SERVICE_TOKEN`. Unset, clubs come from Redis only. See [Data service](#data-service) |
+| `DATA_SERVICE_TOKEN` | none | Required with `DATA_SERVICE_URL`: at least 32 characters, the token the data service checks |
 | `TURNSTILE_SITE_KEY` | none | Cloudflare Turnstile's public site key, which the web app uses to show the challenge. Set it with the next two to turn on the [human check](#human-check). Unset, the check is off |
 | `TURNSTILE_SECRET_KEY` | none | Required with `TURNSTILE_SITE_KEY`: Turnstile's secret key |
 | `TOKEN_SIGNING_KEY` | none | Required with `TURNSTILE_SITE_KEY` and with `DISCORD_APP_ID`: at least 32 characters, the same on every instance. Signs the tokens the human check issues and Discord's sign-in cookies |
@@ -68,6 +70,7 @@ Blank values count as unset. These stop the server at startup, with an error mes
 - a `FRONTEND_DIR` without an `index.html`
 - only one of `SITE_HOST` and `SITE_DIR`, a `SITE_HOST` that isn't a host name (no scheme, port or path), or a `SITE_DIR` without an `index.html`
 - a `WEB_ANALYTICS_TOKEN` with anything other than letters and digits
+- only one of `DATA_SERVICE_URL` and `DATA_SERVICE_TOKEN`, a URL without an `http://` or `https://` scheme, or a token shorter than 32 characters
 - a `REDIS_URL` without a `redis://` or `rediss://` scheme, a missing or short `REDIS_KEY_SECRET`, or a Redis that can't be reached within 5 seconds
 - only some of `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TOKEN_SIGNING_KEY`, or a `TOKEN_SIGNING_KEY` under 32 characters
 - only some of `DISCORD_APP_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` and `DISCORD_CLIENT_SECRET`, a `DISCORD_APP_ID` that isn't a positive whole number, a `DISCORD_PUBLIC_KEY` that isn't a valid key, or Discord without `REDIS_URL`, `TOKEN_SIGNING_KEY` (at least 32 characters) or a valid `PUBLIC_URL`
@@ -76,7 +79,7 @@ Blank values count as unset. These stop the server at startup, with an error mes
 - a `METRICS_EXCLUDED_TRAINER_IDS` that isn't a comma-separated list of trainer IDs
 - an `OTEL_EXPORTER_OTLP_ENDPOINT` that isn't a valid URL
 
-The trainer IDs in `METRICS_EXCLUDED_TRAINER_IDS` are never logged or shown in errors either; `Debug` output and the startup log give only how many there are. The API key, `REDIS_URL` (which can hold a password), `REDIS_KEY_SECRET`, `TURNSTILE_SECRET_KEY`, `TOKEN_SIGNING_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET` and `OTEL_EXPORTER_OTLP_HEADERS` are never logged, never included in errors and are redacted in `Debug` output. `.env` is git-ignored; never commit it.
+The trainer IDs in `METRICS_EXCLUDED_TRAINER_IDS` are never logged or shown in errors either; `Debug` output and the startup log give only how many there are. The API key, `REDIS_URL` (which can hold a password), `REDIS_KEY_SECRET`, `DATA_SERVICE_TOKEN`, `TURNSTILE_SECRET_KEY`, `TOKEN_SIGNING_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET` and `OTEL_EXPORTER_OTLP_HEADERS` are never logged, never included in errors and are redacted in `Debug` output. `.env` is git-ignored; never commit it.
 
 ## Data source
 
@@ -246,6 +249,18 @@ Without `REDIS_URL`, the shared cache stores nothing (`SharedCache::none()`), an
 **Looked-up trainer IDs never reach Redis.** Pace keys use the first 32 hex characters of HMAC-SHA256(`REDIS_KEY_SECRET`, trainer ID), so every instance needs the same secret. Club keys keep the club ID, which isn't personal, and club data is stored as uma.moe publishes it. Run Redis with persistence (for example `--appendonly yes`), so club details and the published scan survive a Redis restart. The `redis` profile in `docker-compose.yml` runs it this way, with its data in a volume; see [Docker details](../../README.md#docker-details). On Fly.io, [`deploy/redis`](../../deploy/redis) does the same with a password.
 
 Still per instance: rate limits.
+
+### Data service
+
+With `DATA_SERVICE_URL` and `DATA_SERVICE_TOKEN` set, `ClubDetails` asks the private data service for clubs before Redis, over gRPC ([`proto/serve.proto`](../../proto/serve.proto)). It's meant to run next to the server on the same Machine, on localhost. Redis stays the fallback, so nothing is lost if the data service can't answer:
+
+| Situation | What happens |
+|---|---|
+| It has the club | Served from it, the same as a club read from Redis |
+| It doesn't have the club | Read from Redis, then fetched as before |
+| It fails, times out (500 ms) or says `UNAVAILABLE` | Read from Redis, and Redis alone is used for the next 30 seconds. One warning is logged, and one message when it's back |
+
+A batch (`load_shared`) takes what the data service has and reads the rest from Redis in one `MGET`. The data service is `UNAVAILABLE` until its data is current, so a new one changes nothing until it's ready. It starts lazily: an address that doesn't answer is never a start-up error. With [metrics](#metrics) on, `data_service_up`, `data_service_requests_total` and `data_service_errors_total` show how it's doing, and `club_detail_lookups_total{source="data_service"}` counts the clubs it served.
 
 ### Following scans
 
@@ -773,10 +788,13 @@ Keep the address private: `127.0.0.1:<port>` on its own. With Docker Compose, se
 | `umamoe_request_duration_seconds` | histogram | `endpoint`, `lane` | uma.moe response time |
 | `umamoe_queue_wait_seconds` | histogram | `lane` | Time waiting for the client's 500 ms spacing |
 | `umamoe_allowed_rate` | gauge | | uma.moe calls per second currently allowed: 2 normally, lower while backing off after 429s |
-| `club_detail_lookups_total` | counter | `source`: `memory`, `redis`, `umamoe` or `error` | Where each club's details came from; `error` means the uma.moe fetch failed |
+| `club_detail_lookups_total` | counter | `source`: `memory`, `data_service`, `redis`, `umamoe` or `error` | Where each club's details came from; `error` means the uma.moe fetch failed |
 | `pace_lookups_total` | counter | `source`: `memory`, `redis`, `umamoe` or `error` | Where each trainer's pace came from |
 | `detail_cache_clubs` | gauge | | Clubs in this instance's detail cache |
 | `detail_cache_bytes` | gauge | | Approximate bytes of club details in this instance's detail cache, up to `DETAIL_CACHE_MB` |
+| `data_service_up` | gauge | | `1` while the data service answers, `0` after a failure. Absent without it |
+| `data_service_requests_total` | counter | `outcome`: `ok`, `error` or `skipped` | Calls to the data service; `skipped` means it failed recently, so Redis was read straight away |
+| `data_service_errors_total` | counter | `reason` | Failed calls: the gRPC code, or `timed out` |
 | `redis_up` | gauge | | `1` while Redis answers, `0` after a failure. Absent without Redis |
 | `redis_errors_total` | counter | `reason` | Failed or timed-out Redis operations, by the kind of failure |
 | `redis_op_duration_seconds` | histogram | `op`: `get`, `mget`, `set`, `del`, `script`, `hgetall`, `incr` or `info` | Time per Redis operation, failures included |

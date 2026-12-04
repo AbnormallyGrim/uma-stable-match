@@ -18,6 +18,7 @@ use crate::applicants::applicant_lookup;
 use crate::applications::Applications;
 use crate::cache::Cache;
 use crate::config::Config;
+use crate::data_service::{DataService, DataServiceError};
 use crate::details::{ClubDetails, DetailConfig, SharedPool};
 use crate::discord_clubs::club_lookup;
 use crate::limits::{limit_discord, RateLimits};
@@ -63,6 +64,9 @@ pub enum RunError {
     /// Serving failed.
     #[error("server error: {0}")]
     Serve(#[source] io::Error),
+    /// The data service client couldn't be made.
+    #[error(transparent)]
+    DataService(#[from] DataServiceError),
 }
 
 /// Serves the API, and the frontend if configured, until Ctrl-C or SIGTERM. Clubs come from the
@@ -139,6 +143,13 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
         },
         shared,
     );
+    let details = match &config.data_service {
+        Some(data) => {
+            tracing::info!("asking the data service for clubs before Redis");
+            details.with_data_service(DataService::connect_lazy(data)?)
+        }
+        None => details,
+    };
     let scheduler = tokio::spawn(follow_scans(
         details.clone(),
         config.scan,

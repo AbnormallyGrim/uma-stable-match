@@ -8,6 +8,7 @@ mod cache;
 mod calibration;
 mod club;
 mod config;
+mod data_service;
 mod details;
 mod discord_clubs;
 mod features;
@@ -41,6 +42,9 @@ pub use config::{
     DEFAULT_DISCORD_REQUESTS_PER_MINUTE, DEFAULT_DISCORD_SIGN_INS_PER_HOUR, DEFAULT_HOST,
     DEFAULT_PORT, DEFAULT_RATE_LIMIT_PER_MINUTE, DEFAULT_SCAN_INTERVAL_MINUTES,
     DEFAULT_TRAINER_LOOKUPS_PER_MINUTE,
+};
+pub use data_service::{
+    DataService, DataServiceConfig, DataServiceError, DataServiceToken, DataServiceUrl,
 };
 pub use details::{club_weight, ClubDetails, DetailConfig, SharedPool, StoredClub};
 pub use discord_clubs::club_lookup;

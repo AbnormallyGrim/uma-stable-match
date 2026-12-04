@@ -10,6 +10,7 @@ use uma_stable_match_discord::{
 };
 use uma_stable_match_umamoe_client::{ApiKey, ClientConfig};
 
+use crate::data_service::{DataServiceConfig, DataServiceToken, DataServiceUrl};
 use crate::features::Features;
 use crate::human::{HumanCheck, SigningKey, TurnstileSecret};
 use crate::pace::{ExcludedTrainers, DEFAULT_PACE_TTL};
@@ -118,6 +119,9 @@ pub struct Config {
     /// Secret for hashing trainer IDs in Redis keys, from `REDIS_KEY_SECRET`. Set whenever
     /// `redis_url` is.
     pub redis_key_secret: Option<KeySecret>,
+    /// The private data service, asked for clubs before Redis, from `DATA_SERVICE_URL` and
+    /// `DATA_SERVICE_TOKEN`. `None` reads Redis only.
+    pub data_service: Option<DataServiceConfig>,
     /// Turnstile's site and secret keys and the token signing key, from `TURNSTILE_SITE_KEY`,
     /// `TURNSTILE_SECRET_KEY` and `TOKEN_SIGNING_KEY`. `None` turns the human check off.
     pub human: Option<(String, TurnstileSecret, SigningKey)>,
@@ -165,6 +169,15 @@ pub enum ConfigError {
     /// `REDIS_URL` is set without `REDIS_KEY_SECRET`.
     #[error("REDIS_KEY_SECRET is required when REDIS_URL is set")]
     MissingRedisKeySecret,
+    /// `DATA_SERVICE_URL` isn't an `http://` or `https://` URL.
+    #[error("DATA_SERVICE_URL must be an http:// or https:// URL, got {0:?}")]
+    InvalidDataServiceUrl(String),
+    /// `DATA_SERVICE_URL` is set without a `DATA_SERVICE_TOKEN` of at least 32 characters, or the
+    /// other way round. The token isn't shown.
+    #[error(
+        "DATA_SERVICE_URL and DATA_SERVICE_TOKEN (at least 32 characters) must be set together"
+    )]
+    IncompleteDataService,
     /// `REDIS_KEY_SECRET` is shorter than 32 characters. The value isn't shown.
     #[error("REDIS_KEY_SECRET must be at least 32 characters")]
     InvalidRedisKeySecret,
@@ -475,6 +488,14 @@ impl Config {
                 Some(id)
             }
         };
+        let data_service = match (get("DATA_SERVICE_URL"), get("DATA_SERVICE_TOKEN")) {
+            (None, None) => None,
+            (Some(url), Some(token)) => Some(DataServiceConfig {
+                url: DataServiceUrl::parse(&url).ok_or(ConfigError::InvalidDataServiceUrl(url))?,
+                token: DataServiceToken::parse(&token).ok_or(ConfigError::IncompleteDataService)?,
+            }),
+            _ => return Err(ConfigError::IncompleteDataService),
+        };
         let metrics_addr = match get("METRICS_ADDR") {
             None => None,
             Some(value) => Some(
@@ -528,6 +549,7 @@ impl Config {
             website,
             redis_url,
             redis_key_secret,
+            data_service,
             human,
             metrics_addr,
             excluded_trainers,

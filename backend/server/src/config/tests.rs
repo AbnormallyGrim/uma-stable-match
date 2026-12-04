@@ -916,3 +916,46 @@ fn discord_and_the_human_check_can_share_the_signing_key() {
     let config = Config::from_lookup(lookup(&vars)).unwrap();
     assert!(config.human.is_some() && config.discord.is_some());
 }
+
+#[test]
+fn the_data_service_is_off_by_default() {
+    let config = Config::from_lookup(lookup(&[("UMAMOE_API_KEY", "test-key")])).unwrap();
+    assert_eq!(config.data_service, None);
+}
+
+#[test]
+fn reads_the_data_service_without_showing_its_token() {
+    let config = Config::from_lookup(lookup(&[
+        ("UMAMOE_API_KEY", "test-key"),
+        ("DATA_SERVICE_URL", "http://127.0.0.1:50051"),
+        ("DATA_SERVICE_TOKEN", "made-up-token-made-up-token-0001"),
+    ]))
+    .unwrap();
+    assert!(config.data_service.is_some());
+    assert!(!format!("{config:?}").contains("made-up-token"));
+}
+
+#[test]
+fn the_data_service_needs_both_settings() {
+    for vars in [
+        &[("DATA_SERVICE_URL", "http://127.0.0.1:50051")][..],
+        &[("DATA_SERVICE_TOKEN", "made-up-token-made-up-token-0001")][..],
+        &[
+            ("DATA_SERVICE_URL", "http://127.0.0.1:50051"),
+            ("DATA_SERVICE_TOKEN", "too-short-made-up"),
+        ][..],
+    ] {
+        let mut all = vec![("UMAMOE_API_KEY", "test-key")];
+        all.extend_from_slice(vars);
+        let error = Config::from_lookup(lookup(&all)).unwrap_err();
+        assert_eq!(error, ConfigError::IncompleteDataService);
+        assert!(!error.to_string().contains("too-short"));
+    }
+    let error = Config::from_lookup(lookup(&[
+        ("UMAMOE_API_KEY", "test-key"),
+        ("DATA_SERVICE_URL", "127.0.0.1:50051"),
+        ("DATA_SERVICE_TOKEN", "made-up-token-made-up-token-0001"),
+    ]))
+    .unwrap_err();
+    assert!(matches!(error, ConfigError::InvalidDataServiceUrl(_)));
+}
