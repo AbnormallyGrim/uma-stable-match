@@ -1,0 +1,67 @@
+// The contract between the web app and the private data service. It names calls and fields,
+// never tables or SQL. Add fields and calls; never remove, renumber or reuse them.
+syntax = "proto3";
+package serve.v1;
+
+service Serve {
+  // The stored details of up to 500 clubs for one month. Clubs the service doesn't have are left
+  // out of the answer. UNAVAILABLE while its data isn't current.
+  rpc GetClubs(GetClubsRequest) returns (GetClubsResponse);
+}
+
+// A game month.
+message Period {
+  int32 year = 1;
+  uint32 month = 2;
+}
+
+message GetClubsRequest {
+  repeated uint64 circle_ids = 1;
+  // Unset for the current game month.
+  optional Period period = 2;
+}
+
+message GetClubsResponse {
+  repeated ClubDetails clubs = 1;
+}
+
+// A club as last stored, with when it was updated and when it's next due.
+message ClubDetails {
+  Club club = 1;
+  // When uma.moe last updated it, in Unix seconds.
+  optional int64 last_updated = 2;
+  // When it's next due for a refresh, in Unix milliseconds.
+  optional int64 due_ms = 3;
+}
+
+message Club {
+  uint64 circle_id = 1;
+  string name = 2;
+  optional uint32 member_count = 3;
+  optional uint32 monthly_rank = 4;
+  optional uint32 last_month_rank = 5;
+  JoinStyle join_style = 6;
+  optional uint32 policy = 7;
+  // Tier code, 1 (D) to 11 (SS).
+  optional uint32 club_rank = 8;
+  optional string comment = 9;
+  repeated Member members = 10;
+}
+
+enum JoinStyle {
+  JOIN_STYLE_UNSPECIFIED = 0;
+  JOIN_STYLE_OPEN = 1;
+  JOIN_STYLE_APPROVAL = 2;
+  JOIN_STYLE_CLOSED = 3;
+}
+
+// One member's cumulative fans for each day of the month: 0 is no data, negative is a day spent in
+// another club.
+message Member {
+  uint64 viewer_id = 1;
+  optional int32 year = 2;
+  optional uint32 month = 3;
+  repeated int64 daily_fans = 4;
+  optional double prior = 5;
+  optional string name = 6;
+}

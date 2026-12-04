@@ -1,7 +1,7 @@
 //! Club detail cache, read from the shared cache and stored by whoever fetches a club.
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
@@ -14,6 +14,7 @@ use uma_stable_match_scoring::{Club, MemberSnapshot};
 use uma_stable_match_umamoe_client::{Circle, CircleRequest, CircleResponse, Priority};
 
 use crate::calibration::club_median;
+use crate::data_service::DataService;
 use crate::pool::{last_month_rate, ClubPool, Period};
 use crate::priors::{data_days, data_period, month_label, Priors, CLUB_BLEND_DAYS};
 use crate::scanner::ScanConfig;
@@ -73,6 +74,7 @@ struct Inner {
     listed: RwLock<HashMap<u64, Circle>>,
     listing: RwLock<Option<(SystemTime, Option<String>)>>,
     shared: SharedCache,
+    data: OnceLock<DataService>,
     timing: RefreshConfig,
     scan: ScanConfig,
 }
@@ -210,8 +212,16 @@ impl ClubDetails {
                     .time_to_live(PREVIOUS_MONTH_TTL)
                     .build(),
                 shared,
+                data: OnceLock::new(),
             }),
         }
+    }
+
+    /// Asks `data` for clubs before the shared cache. Whatever it doesn't answer, or every club
+    /// while it's failing, is read from the shared cache as before. Has no effect once set.
+    pub fn with_data_service(self, data: DataService) -> Self {
+        self.inner.data.set(data).ok();
+        self
     }
 
     /// A club's details, from memory, else the shared cache whatever their age, else fetched in
@@ -240,9 +250,24 @@ impl ClubDetails {
         inner
             .cache
             .try_get_with((circle_id, period), async {
-                let key = club_key(circle_id, period);
-                if let Some(mut stored) = inner.shared.get::<StoredClub>(&key).await {
-                    count_detail("redis");
+                let from_data = match inner.data.get() {
+                    Some(data) => data
+                        .clubs(&[circle_id], period)
+                        .await
+                        .and_then(|mut found| found.remove(&circle_id))
+                        .map(|stored| (stored, "data_service")),
+                    None => None,
+                };
+                let found = match from_data {
+                    Some(found) => Some(found),
+                    None => inner
+                        .shared
+                        .get::<StoredClub>(&club_key(circle_id, period))
+                        .await
+                        .map(|stored| (stored, "redis")),
+                };
+                if let Some((mut stored, from)) = found {
+                    count_detail(from);
                     record_median(inner, &stored.club, circle_id, period).await;
                     let now = utc_now();
                     if !stored.is_current(now) {
@@ -353,19 +378,36 @@ impl ClubDetails {
     pub(crate) async fn load_shared(&self, ids: &[u64]) -> Vec<Arc<Club>> {
         let inner = &self.inner;
         let period = self.period();
-        let keys: Vec<String> = ids.iter().map(|&id| club_key(id, period)).collect();
-        let found = inner.shared.get_many::<StoredClub>(&keys).await;
+        let mut from_data = match inner.data.get() {
+            Some(data) => data.clubs(ids, period).await.unwrap_or_default(),
+            None => HashMap::new(),
+        };
+        let rest: Vec<u64> = ids
+            .iter()
+            .copied()
+            .filter(|id| !from_data.contains_key(id))
+            .collect();
+        let keys: Vec<String> = rest.iter().map(|&id| club_key(id, period)).collect();
+        let mut from_redis: HashMap<u64, StoredClub> = rest
+            .into_iter()
+            .zip(inner.shared.get_many::<StoredClub>(&keys).await)
+            .filter_map(|(id, stored)| Some((id, stored?)))
+            .collect();
         let now = utc_now();
         let mut clubs = Vec::new();
         let mut medians = Vec::new();
-        for (&circle_id, stored) in ids.iter().zip(found) {
-            let Some(mut stored) = stored else {
-                continue;
+        for &circle_id in ids {
+            let (mut stored, from) = match from_data.remove(&circle_id) {
+                Some(stored) => (stored, "data_service"),
+                None => match from_redis.remove(&circle_id) {
+                    Some(stored) => (stored, "redis"),
+                    None => continue,
+                },
             };
             if !stored.is_current(now) {
                 stored.due_ms = Some(recheck_at(inner, now));
             }
-            count_detail("redis");
+            count_detail(from);
             if let Some(median) =
                 club_median(&stored.club).filter(|_| is_listed_month(inner, &stored.club))
             {
