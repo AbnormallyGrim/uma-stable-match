@@ -478,6 +478,11 @@ impl ClubDetails {
         self.inner.cache.weighted_size()
     }
 
+    /// The data service, if clubs are asked for there first.
+    pub(crate) fn data_service(&self) -> Option<&DataService> {
+        self.inner.data.get()
+    }
+
     /// The shared cache clubs are read from and stored in.
     pub fn shared(&self) -> &SharedCache {
         &self.inner.shared

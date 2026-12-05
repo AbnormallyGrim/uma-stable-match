@@ -262,6 +262,8 @@ With `DATA_SERVICE_URL` and `DATA_SERVICE_TOKEN` set, `ClubDetails` asks the pri
 
 Every club the server writes to Redis, a club it fetched from uma.moe itself, goes to the data service too (`PutClubs`), and every club it drops from Redis (`forget`) is dropped there (`DeleteClubs`). The data service keeps a club a day past its next refresh, as Redis does (`StoredClub::expires_ms`). These writes are best effort: a failure is logged and counted in `data_service_writes_total`, and doesn't stop reads, since Redis has the club.
 
+The search total works the same way: each counted search adds one in Redis and in the data service (`AddCount`), and `searches_total` reports the data service's total (`GetCount`) once it has one, else Redis's. The data service imports Redis's total once, when it starts, and refuses both calls until it has; a failed `GetCount` is counted in `data_service_read_errors_total` and doesn't make club reads back off.
+
 A batch (`load_shared`) takes what the data service has and reads the rest from Redis in one `MGET`. The data service is `UNAVAILABLE` until its data is current, so a new one changes nothing until it's ready. It starts lazily: an address that doesn't answer is never a start-up error. With [metrics](#metrics) on, `data_service_up`, `data_service_requests_total` and `data_service_errors_total` show how it's doing, and `club_detail_lookups_total{source="data_service"}` counts the clubs it served.
 
 ### Following scans
@@ -797,7 +799,8 @@ Keep the address private: `127.0.0.1:<port>` on its own. With Docker Compose, se
 | `data_service_up` | gauge | | `1` while the data service answers, `0` after a failure. Absent without it |
 | `data_service_requests_total` | counter | `outcome`: `ok`, `error` or `skipped` | Calls to the data service; `skipped` means it failed recently, so Redis was read straight away |
 | `data_service_errors_total` | counter | `reason` | Failed calls: the gRPC code, or `timed out` |
-| `data_service_writes_total` | counter | `call`: `put` or `delete`; `outcome`: `ok`, `error` or `skipped` | Clubs written to the data service alongside Redis; `skipped` means reads were skipping it too |
+| `data_service_writes_total` | counter | `call`: `put`, `delete` or `add_count`; `outcome`: `ok`, `error` or `skipped` | Clubs and counts written to the data service alongside Redis; `skipped` means reads were skipping it too |
+| `data_service_read_errors_total` | counter | `call`: `get_count`; `reason` | Failed reads that don't make club reads back off: the gRPC code, or `timed out` |
 | `redis_up` | gauge | | `1` while Redis answers, `0` after a failure. Absent without Redis |
 | `redis_errors_total` | counter | `reason` | Failed or timed-out Redis operations, by the kind of failure |
 | `redis_op_duration_seconds` | histogram | `op`: `get`, `mget`, `set`, `del`, `script`, `hgetall`, `incr` or `info` | Time per Redis operation, failures included |
