@@ -100,6 +100,12 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
             SharedCache::none()
         }
     };
+    let data_service = config
+        .data_service
+        .as_ref()
+        .map(DataService::connect_lazy)
+        .transpose()?;
+    let shared = with_club_tables(shared, data_service.as_ref(), config.club_tables);
 
     let listener = TcpListener::bind(config.bind_addr)
         .await
@@ -143,10 +149,10 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
         },
         shared,
     );
-    let details = match &config.data_service {
+    let details = match data_service {
         Some(data) => {
             tracing::info!("asking the data service for clubs before Redis");
-            details.with_data_service(DataService::connect_lazy(data)?)
+            details.with_data_service(data)
         }
         None => details,
     };
@@ -301,4 +307,20 @@ async fn shutdown_signal() {
         _ = terminate => {},
     }
     tracing::info!("shutting down");
+}
+
+/// `shared`, keeping the club data in the data service's tables when `club_tables` is set
+/// (`TABLES=clubs`) and there is a data service.
+pub fn with_club_tables(
+    shared: SharedCache,
+    data: Option<&DataService>,
+    club_tables: bool,
+) -> SharedCache {
+    match data {
+        Some(data) if club_tables => {
+            tracing::info!("keeping clubs, medians, priors and paces in the data service");
+            shared.with_club_tables(data.clone())
+        }
+        _ => shared,
+    }
 }

@@ -959,3 +959,32 @@ fn the_data_service_needs_both_settings() {
     .unwrap_err();
     assert!(matches!(error, ConfigError::InvalidDataServiceUrl(_)));
 }
+
+#[test]
+fn club_tables_need_the_data_service() {
+    let with_service = |tables: &'static str| {
+        Config::from_lookup(lookup(&[
+            ("UMAMOE_API_KEY", "test-key"),
+            ("DATA_SERVICE_URL", "http://127.0.0.1:50051"),
+            ("DATA_SERVICE_TOKEN", "made-up-token-made-up-token-0001"),
+            ("TABLES", tables),
+        ]))
+    };
+    assert!(with_service("clubs").unwrap().club_tables);
+    assert!(with_service(" clubs ,").unwrap().club_tables);
+    assert!(
+        !Config::from_lookup(lookup(&[("UMAMOE_API_KEY", "test-key")]))
+            .unwrap()
+            .club_tables
+    );
+    assert!(matches!(
+        with_service("clubs,discord").unwrap_err(),
+        ConfigError::InvalidTables(_)
+    ));
+    let error = Config::from_lookup(lookup(&[
+        ("UMAMOE_API_KEY", "test-key"),
+        ("TABLES", "clubs"),
+    ]))
+    .unwrap_err();
+    assert!(matches!(error, ConfigError::InvalidTables(_)));
+}

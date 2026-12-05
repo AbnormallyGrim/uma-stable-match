@@ -122,6 +122,11 @@ pub struct Config {
     /// The private data service, asked for clubs before Redis, from `DATA_SERVICE_URL` and
     /// `DATA_SERVICE_TOKEN`. `None` reads Redis only.
     pub data_service: Option<DataServiceConfig>,
+    /// Whether the data service keeps the club data (clubs, medians, priors, paces) in its tables,
+    /// from `TABLES` (a comma-separated list; `clubs` is the only domain read here). Then that data
+    /// is read from and written to the data service, and Redis only when it doesn't answer. Needs
+    /// `DATA_SERVICE_URL`.
+    pub club_tables: bool,
     /// Turnstile's site and secret keys and the token signing key, from `TURNSTILE_SITE_KEY`,
     /// `TURNSTILE_SECRET_KEY` and `TOKEN_SIGNING_KEY`. `None` turns the human check off.
     pub human: Option<(String, TurnstileSecret, SigningKey)>,
@@ -178,6 +183,9 @@ pub enum ConfigError {
         "DATA_SERVICE_URL and DATA_SERVICE_TOKEN (at least 32 characters) must be set together"
     )]
     IncompleteDataService,
+    /// `TABLES` names a domain this doesn't know, or has `clubs` without `DATA_SERVICE_URL`.
+    #[error("TABLES must be a comma-separated list of domains (only clubs so far), and needs DATA_SERVICE_URL, got {0:?}")]
+    InvalidTables(String),
     /// `REDIS_KEY_SECRET` is shorter than 32 characters. The value isn't shown.
     #[error("REDIS_KEY_SECRET must be at least 32 characters")]
     InvalidRedisKeySecret,
@@ -496,6 +504,16 @@ impl Config {
             }),
             _ => return Err(ConfigError::IncompleteDataService),
         };
+        let mut club_tables = false;
+        if let Some(tables) = get("TABLES") {
+            for domain in tables.split(',') {
+                match domain.trim() {
+                    "clubs" if data_service.is_some() => club_tables = true,
+                    "" => {}
+                    _ => return Err(ConfigError::InvalidTables(tables)),
+                }
+            }
+        }
         let metrics_addr = match get("METRICS_ADDR") {
             None => None,
             Some(value) => Some(
@@ -550,6 +568,7 @@ impl Config {
             redis_url,
             redis_key_secret,
             data_service,
+            club_tables,
             human,
             metrics_addr,
             excluded_trainers,
