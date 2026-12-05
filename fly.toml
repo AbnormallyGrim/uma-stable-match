@@ -1,6 +1,9 @@
 # Fly.io settings for the public instance at app.umastable.com, which also serves the website at
 # umastable.com.
 # App names are global on Fly.io: change this if it's taken.
+# Once the site's Machine runs containers (the site next to a private data service), that Machine's
+# config, [env] included, lives with the data service, and the Deploy workflow only builds from this
+# file. Never `fly deploy` it then: that replaces the Machine with a one-container one.
 app = "uma-stable-match"
 primary_region = "iad"
 

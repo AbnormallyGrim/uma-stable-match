@@ -40,6 +40,11 @@ jobs:
       # Deploys unless main has moved on, or nothing the server or website is built from changed since
       # the live commit, read from the image's git-<commit> label. An unknown label deploys. The
       # website's index.md is served, so only Markdown in backend and frontend is left out.
+      #
+      # The live Machine decides how. One running containers is the site's `web` container next to
+      # the private data service, and its config lives in that repository: only `web`'s image and
+      # SENTRY_RELEASE change, since `flyctl deploy` would replace it with a one-container Machine.
+      # Otherwise, with no Machine running containers, it deploys with `flyctl deploy`, as before.
       - name: Check for server changes
         id: check
         env:
@@ -50,7 +55,24 @@ jobs:
             echo "deploy=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          deployed=$(flyctl status --json 2>/dev/null | jq -r '.Machines[0].image_ref.tag // ""' | sed -n 's/^git-//p' || true)
+          machines=$(flyctl machine list --json)
+          multi=$(jq -r '[.[] | select((.config.containers // []) | length > 0)]' <<<"$machines")
+          case "$(jq length <<<"$multi")" in
+            0)
+              echo "machine=" >> "$GITHUB_OUTPUT"
+              live=$(jq -r '[.[] | select(.state == "started")][0].config.image // ""' <<<"$machines")
+              ;;
+            1)
+              echo "machine=$(jq -r '.[0].id' <<<"$multi")" >> "$GITHUB_OUTPUT"
+              live=$(jq -r '.[0].config.containers[] | select(.name == "web") | .image' <<<"$multi")
+              [ -n "$live" ] || { echo "::error::the Machine running containers has no web container"; exit 1; }
+              ;;
+            *)
+              echo "::error::more than one Machine runs containers; expected one"
+              exit 1
+              ;;
+          esac
+          deployed=$(sed -n 's/.*:git-//p' <<<"$live")
           if [ -n "$deployed" ] && git cat-file -e "$deployed^{commit}" 2>/dev/null \
             && git diff --quiet "$deployed" "$HEAD_SHA" -- \
               backend frontend site Cargo.toml Cargo.lock rust-toolchain.toml Dockerfile .dockerignore fly.toml \
@@ -63,7 +85,24 @@ jobs:
 
       # Labels the image with the commit, for the next run's check.
       - name: Deploy
-        if: steps.check.outputs.deploy == 'true'
+        if: steps.check.outputs.deploy == 'true' && steps.check.outputs.machine == ''
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: flyctl deploy --remote-only --ha=false --image-label "git-$HEAD_SHA" --env "SENTRY_RELEASE=$HEAD_SHA"
+
+      # Builds and pushes the image, then puts it in the web container, keeping the rest of the
+      # Machine's config. The Machine restarts, and flyctl waits for its checks to pass.
+      - name: Deploy the web container
+        if: steps.check.outputs.deploy == 'true' && steps.check.outputs.machine != ''
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          MACHINE: ${{ steps.check.outputs.machine }}
+        run: |
+          flyctl deploy --build-only --push --remote-only --image-label "git-$HEAD_SHA"
+          flyctl machine list --json \
+            | jq --arg id "$MACHINE" --arg image "registry.fly.io/uma-stable-match:git-$HEAD_SHA" --arg release "$HEAD_SHA" '
+                .[] | select(.id == $id) | .config
+                | (.containers[] | select(.name == "web")) |= (.image = $image | .env.SENTRY_RELEASE = $release)
+              ' > "$RUNNER_TEMP/machine.json"
+          jq -e '.containers | length > 1' "$RUNNER_TEMP/machine.json" >/dev/null
+          flyctl machine update "$MACHINE" --machine-config "$RUNNER_TEMP/machine.json" --yes
