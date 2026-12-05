@@ -117,6 +117,13 @@ pub struct StoredClub {
 }
 
 impl StoredClub {
+    /// When the shared cache drops it, in Unix milliseconds: a day past when it's next due. `None`
+    /// if it doesn't say when it's due.
+    pub fn expires_ms(&self) -> Option<i64> {
+        let keep = i64::try_from(KEEP_AFTER_DUE.as_millis()).unwrap_or(i64::MAX);
+        self.due_ms.map(|due| due.saturating_add(keep))
+    }
+
     /// Whether it isn't due yet at `now`.
     pub fn is_current(&self, now: DateTime<Utc>) -> bool {
         self.due_ms.is_some_and(|due| due > now.timestamp_millis())
@@ -304,11 +311,15 @@ impl ClubDetails {
         (entry.club, due)
     }
 
-    /// Drops a club from memory and the shared cache, such as one the source no longer has.
+    /// Drops a club from memory, the shared cache and the data service, such as one the source no
+    /// longer has.
     pub async fn forget(&self, circle_id: u64) {
         let period = self.period();
         self.inner.cache.invalidate(&(circle_id, period)).await;
         self.inner.shared.delete(&club_key(circle_id, period)).await;
+        if let Some(data) = self.inner.data.get() {
+            data.delete_clubs(period, &[circle_id]).await;
+        }
     }
 
     /// When a club is next due: from memory, else from the shared cache.
@@ -613,6 +624,9 @@ async fn store(
         .shared
         .set(&club_key(circle_id, period), &stored, keep)
         .await;
+    if let Some(data) = inner.data.get() {
+        data.put_clubs(period, std::slice::from_ref(&stored)).await;
+    }
     Entry::from(stored)
 }
 

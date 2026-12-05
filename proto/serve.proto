@@ -7,6 +7,13 @@ service Serve {
   // The stored details of up to 500 clubs for one month. Clubs the service doesn't have are left
   // out of the answer. UNAVAILABLE while its data isn't current.
   rpc GetClubs(GetClubsRequest) returns (GetClubsResponse);
+  // Stores up to 500 clubs for one month, replacing what it has for them. The service keeps each
+  // until a day past its next refresh, as the site's Redis does. Accepted whether or not the
+  // service's data is current.
+  rpc PutClubs(PutClubsRequest) returns (PutClubsResponse);
+  // Drops up to 500 clubs for one month, such as ones uma.moe no longer has. Clubs it doesn't
+  // have are ignored.
+  rpc DeleteClubs(DeleteClubsRequest) returns (DeleteClubsResponse);
 }
 
 // A game month.
@@ -24,6 +31,23 @@ message GetClubsRequest {
 message GetClubsResponse {
   repeated ClubDetails clubs = 1;
 }
+
+message PutClubsRequest {
+  // Unset for the current game month.
+  optional Period period = 1;
+  // Each with its club part set.
+  repeated ClubDetails clubs = 2;
+}
+
+message PutClubsResponse {}
+
+message DeleteClubsRequest {
+  // Unset for the current game month.
+  optional Period period = 1;
+  repeated uint64 circle_ids = 2;
+}
+
+message DeleteClubsResponse {}
 
 // A club as last stored, with when it was updated and when it's next due.
 message ClubDetails {
