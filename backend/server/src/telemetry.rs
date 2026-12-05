@@ -12,6 +12,7 @@ use tracing::Instrument;
 
 use crate::app::{status_router, AppState};
 use crate::cache::Cache;
+use crate::data_service::SEARCHES;
 use crate::details::ClubDetails;
 
 const BUCKETS: &[f64] = &[
@@ -119,7 +120,16 @@ async fn record_state(state: &AppState) {
     metrics::gauge!("pool_calibration_factor").set(factor);
     metrics::gauge!("pool_calibration_samples").set(samples as f64);
 
-    if let Some(total) = state.details.shared().searches().await {
+    // The data service's total once it has one, else Redis's.
+    let from_data = match state.details.data_service() {
+        Some(data) => data.count(SEARCHES).await,
+        None => None,
+    };
+    let total = match from_data {
+        Some(total) => Some(total),
+        None => state.details.shared().searches().await,
+    };
+    if let Some(total) = total {
         metrics::counter!("searches_total").absolute(total);
     }
 

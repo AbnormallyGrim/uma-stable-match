@@ -97,6 +97,28 @@ impl Serve for Pretend {
         self.take(write)?;
         Ok(Response::new(proto::DeleteClubsResponse {}))
     }
+
+    async fn add_count(
+        &self,
+        request: Request<proto::AddCountRequest>,
+    ) -> Result<tonic::Response<proto::CountResponse>, Status> {
+        let request = request.into_inner();
+        assert_eq!(request.name, SEARCHES);
+        self.take(("add_count", None, vec![request.by]))?;
+        Ok(Response::new(proto::CountResponse { total: 43 }))
+    }
+
+    async fn get_count(
+        &self,
+        request: Request<proto::GetCountRequest>,
+    ) -> Result<tonic::Response<proto::CountResponse>, Status> {
+        assert_eq!(request.into_inner().name, SEARCHES);
+        match self.mode {
+            Mode::ReadOnly => Err(Status::unimplemented("unimplemented")),
+            Mode::Unavailable => Err(Status::unavailable("unavailable")),
+            Mode::Answer | Mode::Slow => Ok(Response::new(proto::CountResponse { total: 42 })),
+        }
+    }
 }
 
 fn proto_club(circle_id: u64, name: &str) -> proto::ClubDetails {
@@ -402,4 +424,25 @@ async fn a_refused_write_leaves_reads_alone() {
     let found = data.clubs(&[900_000_106], None).await.unwrap();
     assert_eq!(found[&900_000_106].club.name, "Still read");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn searches_are_counted_and_read_from_the_data_service() {
+    let (data, _, writes) = pretend_writes(&[], Mode::Answer).await;
+    data.add_count(SEARCHES, 1).await;
+    assert_eq!(*writes.lock().unwrap(), vec![("add_count", None, vec![1])]);
+    assert_eq!(data.count(SEARCHES).await, Some(42));
+}
+
+#[tokio::test]
+async fn a_total_it_cant_give_leaves_club_reads_alone() {
+    for mode in [Mode::ReadOnly, Mode::Unavailable] {
+        let (data, calls) = pretend(&[(900_000_108, "Still read")], mode).await;
+        assert_eq!(data.count(SEARCHES).await, None);
+        if mode == Mode::ReadOnly {
+            let found = data.clubs(&[900_000_108], None).await.unwrap();
+            assert_eq!(found[&900_000_108].club.name, "Still read");
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+        }
+    }
 }

@@ -70,8 +70,8 @@ pub use scanner::{install, load_scan, Installed, Scan, ScanConfig, ScanError};
 pub use scheduler::follow_scans;
 pub use sentry_setup::init_sentry;
 pub use shared::{
-    club_key, KeySecret, PublishedScan, RedisUrl, ScanInProgress, ScanKeys, SharedCache,
-    SharedCacheError,
+    club_key, searches_key, KeySecret, PublishedScan, RedisUrl, ScanInProgress, ScanKeys,
+    SharedCache, SharedCacheError,
 };
 pub use source::{ClubSource, Source, SourceError, SourceFuture, UmaMoeSource};
 pub use telemetry::{install_metrics, metrics_router, record_background};

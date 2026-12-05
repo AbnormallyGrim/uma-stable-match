@@ -22,6 +22,7 @@ use crate::api_error::ApiError;
 use crate::app::timestamp;
 use crate::app::AppState;
 use crate::applications::{mark, Applications};
+use crate::data_service::SEARCHES;
 use crate::details::ClubDetails;
 use crate::limits::Visitor;
 use crate::pace::PaceError;
@@ -180,6 +181,7 @@ pub(crate) async fn recommendations(
 ) -> Result<Json<Recommendations>, ApiError> {
     let started = Instant::now();
     let shared = state.details.shared().clone();
+    let data = state.details.data_service().cloned();
     let paces = state.paces.clone();
     let mut result = search(state, visitor, applications.clone(), params).await;
     if let Ok(Json(found)) = &mut result {
@@ -194,8 +196,13 @@ pub(crate) async fn recommendations(
         Err(_) => true,
     };
     log_search(query.as_deref(), &result, started.elapsed(), counted);
-    if result.is_ok() && counted && shared.is_enabled() {
-        tokio::spawn(async move { shared.count_search().await });
+    if result.is_ok() && counted && (shared.is_enabled() || data.is_some()) {
+        tokio::spawn(async move {
+            shared.count_search().await;
+            if let Some(data) = data {
+                data.add_count(SEARCHES, 1).await;
+            }
+        });
     }
     result
 }

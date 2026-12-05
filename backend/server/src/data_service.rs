@@ -30,6 +30,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const OP_TIMEOUT: Duration = Duration::from_millis(500);
 // After a failure, calls go straight to Redis for this long.
 const BACKOFF: Duration = Duration::from_secs(30);
+/// The data service's name for the search total.
+pub(crate) const SEARCHES: &str = "searches";
 // Most clubs asked for in one call, as the service allows.
 const MAX_CLUBS_PER_CALL: usize = 500;
 
@@ -210,6 +212,42 @@ impl DataService {
         }
     }
 
+    /// Adds `by` to the total `name`, alongside Redis. Best effort, like [`Self::put_clubs`].
+    pub(crate) async fn add_count(&self, name: &str, by: u64) {
+        let request = proto::AddCountRequest {
+            name: name.to_owned(),
+            by,
+        };
+        let mut client = self.client.clone();
+        self.write("add_count", async move {
+            client.add_count(request).await.map(drop)
+        })
+        .await;
+    }
+
+    /// The total `name`, or `None` if the service didn't answer or doesn't have it yet. A failure
+    /// is counted, and doesn't stop club reads: the caller reads Redis instead.
+    pub(crate) async fn count(&self, name: &str) -> Option<u64> {
+        if utc_now().timestamp_millis() < self.skip_until.load(Ordering::Relaxed) {
+            return None;
+        }
+        let request = proto::GetCountRequest {
+            name: name.to_owned(),
+        };
+        let mut client = self.client.clone();
+        match tokio::time::timeout(self.timeout, client.get_count(request)).await {
+            Ok(Ok(response)) => Some(response.into_inner().total),
+            Ok(Err(status)) => {
+                count_read("get_count", &format!("{:?}", status.code()));
+                None
+            }
+            Err(_) => {
+                count_read("get_count", "timed out");
+                None
+            }
+        }
+    }
+
     async fn write(
         &self,
         call: &'static str,
@@ -250,6 +288,12 @@ impl DataService {
 
 fn count(outcome: &'static str) {
     metrics::counter!("data_service_requests_total", "outcome" => outcome).increment(1);
+}
+
+// A failed read that, unlike a club read, doesn't make club reads back off.
+fn count_read(call: &'static str, reason: &str) {
+    metrics::counter!("data_service_read_errors_total", "call" => call, "reason" => reason.to_owned())
+        .increment(1);
 }
 
 fn count_write(call: &'static str, outcome: &'static str) {

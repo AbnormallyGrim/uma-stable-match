@@ -14,6 +14,11 @@ service Serve {
   // Drops up to 500 clubs for one month, such as ones uma.moe no longer has. Clubs it doesn't
   // have are ignored.
   rpc DeleteClubs(DeleteClubsRequest) returns (DeleteClubsResponse);
+  // Adds to a running total, such as the number of searches, and returns the new total.
+  // UNAVAILABLE until the service has the total, and INVALID_ARGUMENT for a name it doesn't keep.
+  rpc AddCount(AddCountRequest) returns (CountResponse);
+  // A running total, as for AddCount.
+  rpc GetCount(GetCountRequest) returns (CountResponse);
 }
 
 // A game month.
@@ -48,6 +53,20 @@ message DeleteClubsRequest {
 }
 
 message DeleteClubsResponse {}
+
+message AddCountRequest {
+  // Which total: `searches`.
+  string name = 1;
+  uint64 by = 2;
+}
+
+message GetCountRequest {
+  string name = 1;
+}
+
+message CountResponse {
+  uint64 total = 1;
+}
 
 // A club as last stored, with when it was updated and when it's next due.
 message ClubDetails {

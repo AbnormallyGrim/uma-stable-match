@@ -723,7 +723,8 @@ pub fn club_key(circle_id: u64, period: Option<Period>) -> String {
     format!("{KEY_PREFIX}:club:{circle_id}:{}", period_part(period))
 }
 
-fn searches_key() -> String {
+/// Shared-cache key for the search total, which never expires.
+pub fn searches_key() -> String {
     format!("{KEY_PREFIX}:searches")
 }
 
