@@ -14,6 +14,7 @@ use tokio::time::timeout;
 
 use crate::auth::MAX_SESSION_AGE;
 use crate::config::KeySecret;
+use crate::data::{from_data, proto, DiscordData};
 use crate::store::StoreError;
 use crate::trainer_store::applicant_hash;
 
@@ -26,6 +27,7 @@ const LIMIT: Duration = Duration::from_secs(5);
 pub struct SessionStore {
     conn: ConnectionManager,
     secret: KeySecret,
+    data: Option<DiscordData>,
 }
 
 impl std::fmt::Debug for SessionStore {
@@ -37,11 +39,29 @@ impl std::fmt::Debug for SessionStore {
 impl SessionStore {
     /// A store using this connection, hashing Discord IDs with `secret`.
     pub fn new(conn: ConnectionManager, secret: KeySecret) -> Self {
-        Self { conn, secret }
+        Self {
+            conn,
+            secret,
+            data: None,
+        }
+    }
+
+    /// The same store, kept in the data service once it has the bot's data.
+    pub fn with_data(mut self, data: DiscordData) -> Self {
+        self.data = Some(data);
+        self
     }
 
     /// Ends the session in `token`, which expires at `expires` (Unix seconds).
     pub async fn revoke(&self, token: &str, expires: u64, now: u64) -> Result<(), StoreError> {
+        from_data!(
+            self,
+            revoke_session(proto::RevokeSessionRequest {
+                token_hash: token_hash(token),
+                expires_s: expires.max(now + 1),
+            }),
+            |_reply| ()
+        );
         let left = expires.saturating_sub(now).max(1);
         self.run(
             redis::cmd("SET")
@@ -57,6 +77,15 @@ impl SessionStore {
     /// Ends every session `user` started before `now` (Unix seconds). One started in the same
     /// second is kept, so signing in again straight away works.
     pub async fn end_all(&self, user: u64, now: u64) -> Result<(), StoreError> {
+        from_data!(
+            self,
+            end_sessions(proto::EndSessionsRequest {
+                owner: applicant_hash(&self.secret, user),
+                now_s: now,
+                keep_s: MAX_SESSION_AGE.as_secs(),
+            }),
+            |_reply| ()
+        );
         self.run(
             redis::cmd("SET")
                 .arg(self.ended_key(user))
@@ -71,6 +100,15 @@ impl SessionStore {
     /// Whether the session in `token`, which `user` started at `started` (Unix seconds), hasn't
     /// been ended.
     pub async fn valid(&self, token: &str, user: u64, started: u64) -> Result<bool, StoreError> {
+        from_data!(
+            self,
+            session_valid(proto::SessionValidRequest {
+                token_hash: token_hash(token),
+                owner: applicant_hash(&self.secret, user),
+                started_s: started,
+            }),
+            |reply| reply.done
+        );
         let (revoked, ended): (Option<String>, Option<u64>) = self
             .run(
                 redis::cmd("MGET")
@@ -98,11 +136,14 @@ impl SessionStore {
 }
 
 fn revoked_key(token: &str) -> String {
-    let digest = Sha256::digest(token.as_bytes());
-    let hash: String = digest
+    format!("{REVOKED_PREFIX}{}", token_hash(token))
+}
+
+/// A hash of a session's cookie, which is what's kept of it.
+fn token_hash(token: &str) -> String {
+    Sha256::digest(token.as_bytes())
         .iter()
         .take(16)
         .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!("{REVOKED_PREFIX}{hash}")
+        .collect()
 }

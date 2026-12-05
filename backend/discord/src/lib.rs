@@ -8,6 +8,7 @@ mod auth;
 mod bot;
 mod calendar;
 mod config;
+mod data;
 mod error;
 mod gateway;
 mod guild_access;
@@ -53,6 +54,7 @@ pub use config::{
     ApplicationId, BotToken, ClientSecret, DiscordConfig, KeySecret, PublicKey, PublicUrl,
     RateLimitConfig, SigningKey, DEFAULT_API_BASE, DEFAULT_AUTHORIZE_URL,
 };
+pub use data::{DiscordData, DiscordDataError};
 pub use error::Error;
 pub use interactions::{router, INTERACTIONS_PATH, MAX_TIMESTAMP_SKEW};
 pub use invites::{

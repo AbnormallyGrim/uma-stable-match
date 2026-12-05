@@ -1,4 +1,4 @@
-//! Optional client for the private data service, asked for clubs before Redis, and sent every
+//! Optional client for the data service, asked for clubs before Redis, and sent every
 //! club the site writes to Redis.
 
 use std::collections::HashMap;
@@ -40,6 +40,11 @@ const MAX_CLUBS_PER_CALL: usize = 500;
 pub struct DataServiceUrl(String);
 
 impl DataServiceUrl {
+    /// The URL.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// The URL, or `None` without an `http://` or `https://` scheme and a host.
     pub fn parse(value: &str) -> Option<Self> {
         let rest = value
@@ -55,6 +60,11 @@ impl DataServiceUrl {
 pub struct DataServiceToken(String);
 
 impl DataServiceToken {
+    /// The token itself.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+
     /// The token, or `None` if it's shorter than 32 characters.
     pub fn parse(value: &str) -> Option<Self> {
         (value.chars().count() >= MIN_TOKEN_LEN).then(|| Self(value.to_owned()))

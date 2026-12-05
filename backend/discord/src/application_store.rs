@@ -19,6 +19,7 @@ use tokio::time::timeout;
 
 use crate::calendar::add_month;
 use crate::config::KeySecret;
+use crate::data::{from_data, proto, DiscordData};
 use crate::sealed::Sealer;
 use crate::store::StoreError;
 use crate::token::random;
@@ -191,6 +192,7 @@ pub struct ApplicationStore {
     conn: ConnectionManager,
     secret: KeySecret,
     sealer: Sealer,
+    data: Option<DiscordData>,
 }
 
 impl std::fmt::Debug for ApplicationStore {
@@ -207,7 +209,14 @@ impl ApplicationStore {
             conn,
             secret,
             sealer,
+            data: None,
         }
+    }
+
+    /// The same store, kept in the data service once it has the bot's data.
+    pub fn with_data(mut self, data: DiscordData) -> Self {
+        self.data = Some(data);
+        self
     }
 
     /// Saves an application sent now, unless the applicant has a pending one to the club or has
@@ -243,6 +252,32 @@ impl ApplicationStore {
                 .into_iter()
                 .filter_map(|(field, value)| Some((field, value?))),
         );
+        from_data!(
+            self,
+            create_application(proto::CreateApplicationRequest {
+                id: id.clone(),
+                details: Some(proto::ApplicationDetails {
+                    circle_id: application.club,
+                    club_name: application.club_name.clone(),
+                    guild_id: application.guild,
+                    applicant_sealed: self.sealer.seal(&application.applicant.to_string(), &id),
+                    owner: hash.clone(),
+                    trainer_id: application.trainer,
+                    trainer_name: application.trainer_name.clone(),
+                    current_club: application.current_club.clone(),
+                    pace: application.pace,
+                    fans: application.fans_this_month,
+                }),
+                submitted_s: now,
+                expires_s: add_month(now),
+                max_per_day: MAX_PER_DAY,
+            }),
+            |reply| match proto::Created::try_from(reply.created) {
+                Ok(proto::Created::Saved) => Sent::Saved(id),
+                Ok(proto::Created::Pending) => Sent::Pending,
+                _ => Sent::OverLimit,
+            }
+        );
         let script = Script::new(CREATE);
         let mut call = script.key(app_key(&id));
         call.key(club_key(application.club))
@@ -267,6 +302,13 @@ impl ApplicationStore {
 
     /// Takes back an application that couldn't be finished, so it doesn't count.
     pub async fn discard(&self, application: &Application) -> Result<(), StoreError> {
+        from_data!(
+            self,
+            discard_application(proto::ApplicationRequest {
+                id: application.id.clone(),
+            }),
+            |_reply| ()
+        );
         let details = &application.details;
         let hash = applicant_hash(&self.secret, details.applicant);
         let script = Script::new(DISCARD);
@@ -282,6 +324,15 @@ impl ApplicationStore {
 
     /// Notes the ticket channel and its message. Returns whether the application still exists.
     pub async fn attach(&self, id: &str, channel: u64, message: u64) -> Result<bool, StoreError> {
+        from_data!(
+            self,
+            attach_application(proto::AttachApplicationRequest {
+                id: id.to_owned(),
+                channel_id: channel,
+                message_id: message,
+            }),
+            |reply| reply.done
+        );
         let script = Script::new(ATTACH);
         let mut call = script.key(app_key(id));
         call.arg(channel).arg(message);
@@ -290,8 +341,19 @@ impl ApplicationStore {
     }
 
     /// Answers a pending application. Returns whether it was pending; an answered or expired one
-    /// stays as it is.
+    /// stays as it is, and `Pending` isn't an answer.
     pub async fn answer(&self, id: &str, status: Status) -> Result<bool, StoreError> {
+        if status == Status::Pending {
+            return Ok(false);
+        }
+        from_data!(
+            self,
+            answer_application(proto::AnswerApplicationRequest {
+                id: id.to_owned(),
+                status: data_status(status).into(),
+            }),
+            |reply| reply.done
+        );
         let script = Script::new(ANSWER);
         let mut call = script.key(app_key(id));
         call.arg(status.as_str()).arg(APPLIED_PREFIX);
@@ -301,6 +363,13 @@ impl ApplicationStore {
 
     /// The application with this ID, or `None` if it doesn't exist or has expired.
     pub async fn get(&self, id: &str) -> Result<Option<Application>, StoreError> {
+        from_data!(
+            self,
+            get_application(proto::ApplicationRequest { id: id.to_owned() }),
+            |reply| reply
+                .application
+                .and_then(|found| from_data_application(&self.sealer, found))
+        );
         let fields: HashMap<String, String> = self
             .run(
                 redis::cmd("HGETALL")
@@ -313,13 +382,34 @@ impl ApplicationStore {
 
     /// A club's applications, newest first.
     pub async fn for_club(&self, club: u64) -> Result<Vec<Application>, StoreError> {
+        from_data!(
+            self,
+            club_applications(proto::ClubRequest { circle_id: club }),
+            |reply| self.data_list(reply)
+        );
         self.list(club_key(club)).await
     }
 
     /// An applicant's applications, newest first.
     pub async fn for_applicant(&self, user: u64) -> Result<Vec<Application>, StoreError> {
+        from_data!(
+            self,
+            owner_applications(proto::OwnerRequest {
+                owner: applicant_hash(&self.secret, user),
+            }),
+            |reply| self.data_list(reply)
+        );
         self.list(user_key(&applicant_hash(&self.secret, user)))
             .await
+    }
+
+    // The applications in a data service answer that can be read.
+    fn data_list(&self, reply: proto::ApplicationsResponse) -> Vec<Application> {
+        reply
+            .applications
+            .into_iter()
+            .filter_map(|found| from_data_application(&self.sealer, found))
+            .collect()
     }
 
     /// Reads the application IDs in a list, newest first, dropping the ones that expired.
@@ -375,6 +465,47 @@ impl ApplicationStore {
             .map_err(|_| StoreError::TimedOut)?
             .map_err(StoreError::from)
     }
+}
+
+fn data_status(status: Status) -> proto::ApplicationStatus {
+    match status {
+        Status::Pending => proto::ApplicationStatus::Pending,
+        Status::Accepted => proto::ApplicationStatus::Accepted,
+        Status::Declined => proto::ApplicationStatus::Declined,
+    }
+}
+
+// An application from the data service, or `None` if it can't be read, as `parse` does.
+fn from_data_application(sealer: &Sealer, found: proto::Application) -> Option<Application> {
+    let details = found.details?;
+    let status = match proto::ApplicationStatus::try_from(found.status).ok()? {
+        proto::ApplicationStatus::Pending => Status::Pending,
+        proto::ApplicationStatus::Accepted => Status::Accepted,
+        proto::ApplicationStatus::Declined => Status::Declined,
+        proto::ApplicationStatus::Unspecified => return None,
+    };
+    let text = |value: String| Some(value).filter(|v| !v.is_empty());
+    Some(Application {
+        details: NewApplication {
+            club: details.circle_id,
+            club_name: text(details.club_name)?,
+            guild: details.guild_id,
+            applicant: sealer
+                .open(&details.applicant_sealed, &found.id)?
+                .parse()
+                .ok()?,
+            trainer: details.trainer_id,
+            trainer_name: text(details.trainer_name)?,
+            current_club: details.current_club.and_then(text),
+            pace: details.pace,
+            fans_this_month: details.fans,
+        },
+        id: found.id,
+        status,
+        submitted_at: found.submitted_s,
+        channel: found.channel_id,
+        message: found.message_id,
+    })
 }
 
 fn unix_now() -> u64 {

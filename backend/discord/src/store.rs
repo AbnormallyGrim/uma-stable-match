@@ -15,6 +15,7 @@ use redis::Script;
 use tokio::time::timeout;
 
 use crate::config::KeySecret;
+use crate::data::{from_data, proto, DiscordData};
 use crate::sealed::Sealer;
 use crate::ticket_name::TicketName;
 
@@ -149,9 +150,12 @@ pub enum StoreError {
     /// Redis answered with an error.
     #[error("Redis error ({0})")]
     Redis(String),
-    /// Redis didn't answer within 5 seconds.
-    #[error("Redis timed out")]
+    /// Redis or the data service didn't answer within 5 seconds.
+    #[error("the store timed out")]
     TimedOut,
+    /// The data service answered with an error, by its gRPC code.
+    #[error("data service error ({0})")]
+    DataService(String),
 }
 
 impl From<redis::RedisError> for StoreError {
@@ -166,6 +170,7 @@ pub struct ClubStore {
     conn: ConnectionManager,
     sealer: Sealer,
     dev_guild: Option<u64>,
+    data: Option<DiscordData>,
 }
 
 impl std::fmt::Debug for ClubStore {
@@ -181,7 +186,14 @@ impl ClubStore {
             conn,
             sealer: Sealer::new(secret),
             dev_guild: None,
+            data: None,
         }
+    }
+
+    /// The same store, kept in the data service once it has the bot's data.
+    pub fn with_data(mut self, data: DiscordData) -> Self {
+        self.data = Some(data);
+        self
     }
 
     /// The same store, answering as if every club took applications in this server. For trying
@@ -195,6 +207,14 @@ impl ClubStore {
     /// another moves it, dropping its category, leader roles and problem. Returns the server it
     /// left, if it moved.
     pub async fn link(&self, club_id: u64, guild_id: u64) -> Result<Option<Departure>, StoreError> {
+        from_data!(
+            self,
+            link_club(proto::LinkClubRequest {
+                circle_id: club_id,
+                guild_id,
+            }),
+            |reply| data_departure(&reply)
+        );
         let script = Script::new(LINK);
         let mut invocation = script.key(club_key(club_id));
         invocation.arg(club_id).arg(guild_id).arg(GUILD_PREFIX);
@@ -207,6 +227,11 @@ impl ClubStore {
     /// Unlinks a club, deleting everything kept about it. Returns the server it was linked to, if
     /// it was linked.
     pub async fn unlink(&self, club_id: u64) -> Result<Option<Departure>, StoreError> {
+        from_data!(
+            self,
+            unlink_club(proto::ClubRequest { circle_id: club_id }),
+            |reply| data_departure(&reply)
+        );
         let script = Script::new(UNLINK);
         let mut invocation = script.key(club_key(club_id));
         invocation.arg(club_id).arg(GUILD_PREFIX);
@@ -224,6 +249,27 @@ impl ClubStore {
         guild_id: u64,
         update: &SettingsUpdate,
     ) -> Result<bool, StoreError> {
+        from_data!(
+            self,
+            update_club(proto::UpdateClubRequest {
+                circle_id: club_id,
+                guild_id,
+                category: update.category.map(|id| proto::Category { id }),
+                auto_join: update.auto_join,
+                open: update.open,
+                leader_sealed: update.leader.map(|leader| self
+                    .sealer
+                    .seal(&leader.to_string(), &leader_context(club_id))),
+                ticket_name: update.ticket_name.as_ref().map(|name| {
+                    let [(_, prefix), (_, name)] = name.fields();
+                    proto::TicketName {
+                        prefix: Some(prefix),
+                        name: Some(name),
+                    }
+                }),
+            }),
+            |reply| reply.done
+        );
         let script = Script::new(UPDATE);
         let mut invocation = script.key(club_key(club_id));
         invocation.arg(guild_id);
@@ -249,6 +295,13 @@ impl ClubStore {
         if club_ids.is_empty() {
             return Ok(Vec::new());
         }
+        from_data!(
+            self,
+            takes_applications(proto::ClubsRequest {
+                circle_ids: club_ids.to_vec(),
+            }),
+            |reply| reply.flags
+        );
         let mut pipeline = redis::pipe();
         for club_id in club_ids {
             pipeline
@@ -273,9 +326,32 @@ impl ClubStore {
 
     /// What's kept about a club, or `None` if it isn't linked.
     pub async fn club(&self, club_id: u64) -> Result<Option<ClubRecord>, StoreError> {
+        let stored = self.stored(club_id).await?;
         if let Some(guild_id) = self.dev_guild {
-            // The ticket name is the one setting that still comes from Redis, so a leader's
-            // choice shows on the dashboard.
+            return Ok(Some(ClubRecord {
+                guild_id,
+                category: None,
+                auto_join: true,
+                open: true,
+                problem: None,
+                leader: None,
+                ticket_name: stored.map(|club| club.ticket_name).unwrap_or_default(),
+            }));
+        }
+        Ok(stored)
+    }
+
+    // What's kept about a club, ignoring the dev guild.
+    async fn stored(&self, club_id: u64) -> Result<Option<ClubRecord>, StoreError> {
+        from_data!(
+            self,
+            get_club(proto::ClubRequest { circle_id: club_id }),
+            |reply| reply
+                .club
+                .map(|club| data_record(&self.sealer, club_id, club))
+        );
+        if self.dev_guild.is_some() {
+            // The dev guild stands in for the rest; only the ticket name is read.
             let (prefix, name): (Option<String>, Option<String>) = self
                 .run(
                     redis::cmd("HMGET")
@@ -286,7 +362,7 @@ impl ClubStore {
                 )
                 .await?;
             return Ok(Some(ClubRecord {
-                guild_id,
+                guild_id: 0,
                 category: None,
                 auto_join: true,
                 open: true,
@@ -307,6 +383,9 @@ impl ClubStore {
 
     /// The clubs linked to a server, lowest ID first.
     pub async fn clubs_on(&self, guild_id: u64) -> Result<Vec<u64>, StoreError> {
+        from_data!(self, clubs_on(proto::GuildRequest { guild_id }), |reply| {
+            reply.circle_ids
+        });
         let members: Vec<String> = self
             .run(
                 redis::cmd("SMEMBERS")
@@ -332,6 +411,28 @@ impl ClubStore {
 
 fn club_key(club_id: u64) -> String {
     format!("{CLUB_PREFIX}{club_id}")
+}
+
+fn data_departure(reply: &proto::DepartureResponse) -> Option<Departure> {
+    reply.guild_id.map(|guild_id| Departure {
+        guild_id,
+        remaining: reply.remaining,
+    })
+}
+
+fn data_record(sealer: &Sealer, club_id: u64, club: proto::LinkedClub) -> ClubRecord {
+    let name = club.ticket_name.unwrap_or_default();
+    ClubRecord {
+        guild_id: club.guild_id,
+        category: club.category_id,
+        auto_join: club.auto_join,
+        open: club.open,
+        problem: club.problem.filter(|p| !p.is_empty()),
+        leader: club
+            .leader_sealed
+            .and_then(|value| leader(sealer, club_id, &value)),
+        ticket_name: TicketName::from_stored(name.prefix.as_deref(), name.name.as_deref()),
+    }
 }
 
 fn departure(reply: &[String]) -> Option<Departure> {

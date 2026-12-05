@@ -88,7 +88,7 @@ pub enum SharedCacheError {
 #[derive(Debug, Clone, Default)]
 pub struct SharedCache {
     backend: Backend,
-    // The data service, once it keeps the site's club data in its tables (`TABLES=clubs`):
+    // The data service, when it keeps the site's club data (`TABLES=clubs`):
     // medians, priors and paces go there, and to Redis only when it doesn't answer.
     tables: Option<DataService>,
 }
