@@ -13,6 +13,7 @@ use uma_stable_match_umamoe_client::{
     RankingsMonthlyRequest,
 };
 
+use crate::data_service::proto;
 use crate::details::ClubDetails;
 use crate::pool::Period;
 use crate::priors::month_before;
@@ -134,6 +135,55 @@ struct Fans {
     daily_fans: Vec<i64>,
     period: Option<Period>,
     circle_id: Option<u64>,
+}
+
+// An outcome in the data service's form.
+fn to_proto(outcome: &Outcome) -> proto::Pace {
+    use proto::pace::Outcome as Kept;
+    let failure = |failure: proto::PaceFailure| Kept::Failure(failure.into());
+    let kept = match outcome {
+        Outcome::Fans(fans) => Kept::Fans(proto::PaceFans {
+            daily_fans: fans.daily_fans.clone(),
+            period: fans
+                .period
+                .map(|(year, month)| proto::Period { year, month }),
+            circle_id: fans.circle_id,
+        }),
+        Outcome::Pace(found) => Kept::Gain(proto::PaceGain {
+            pace: found.pace,
+            circle_id: found.circle_id,
+        }),
+        Outcome::NotFound => failure(proto::PaceFailure::NotFound),
+        Outcome::NotEnoughData => failure(proto::PaceFailure::NotEnoughData),
+        Outcome::InvalidId => failure(proto::PaceFailure::InvalidId),
+        Outcome::NoFanData => failure(proto::PaceFailure::NoFanData),
+    };
+    proto::Pace {
+        outcome: Some(kept),
+    }
+}
+
+// An outcome from the data service's form, or `None` if it says nothing usable.
+fn from_proto(pace: proto::Pace) -> Option<Outcome> {
+    use proto::pace::Outcome as Kept;
+    Some(match pace.outcome? {
+        Kept::Fans(fans) => Outcome::Fans(Fans {
+            daily_fans: fans.daily_fans,
+            period: fans.period.map(|p| (p.year, p.month)),
+            circle_id: fans.circle_id,
+        }),
+        Kept::Gain(gain) => Outcome::Pace(TrainerPace {
+            pace: gain.pace,
+            circle_id: gain.circle_id,
+        }),
+        Kept::Failure(failure) => match proto::PaceFailure::try_from(failure).ok()? {
+            proto::PaceFailure::NotFound => Outcome::NotFound,
+            proto::PaceFailure::NotEnoughData => Outcome::NotEnoughData,
+            proto::PaceFailure::InvalidId => Outcome::InvalidId,
+            proto::PaceFailure::NoFanData => Outcome::NoFanData,
+            proto::PaceFailure::Unspecified => return None,
+        },
+    })
 }
 
 impl Outcome {
@@ -295,8 +345,28 @@ impl PaceLookup {
             return Ok(outcome);
         }
         let key = self.shared.pace_key(viewer_id, period);
-        if let Some(outcome) = self.shared.get::<Outcome>(&key).await {
-            count_pace("redis", counted);
+        // With the club data in the data service, its answer is the one; Redis only when it
+        // doesn't answer.
+        let tables = self
+            .shared
+            .club_tables()
+            .zip(self.shared.trainer_hash(viewer_id));
+        let answered = match &tables {
+            Some((data, trainer)) => data.pace(trainer, period).await,
+            None => None,
+        };
+        let stored = match answered {
+            Some(pace) => pace
+                .and_then(from_proto)
+                .map(|outcome| (outcome, "data_service")),
+            None => self
+                .shared
+                .get::<Outcome>(&key)
+                .await
+                .map(|outcome| (outcome, "redis")),
+        };
+        if let Some((outcome, source)) = stored {
+            count_pace(source, counted);
             self.store(viewer_id, period, outcome.clone());
             return Ok(outcome);
         }
@@ -310,7 +380,16 @@ impl PaceLookup {
         count_pace(source, counted);
         let outcome = outcome?;
         self.store(viewer_id, period, outcome.clone());
-        self.shared.set(&key, &outcome, self.ttl).await;
+        let kept = match &tables {
+            Some((data, trainer)) => {
+                data.put_pace(trainer, period, to_proto(&outcome), self.ttl)
+                    .await
+            }
+            None => false,
+        };
+        if !kept {
+            self.shared.set(&key, &outcome, self.ttl).await;
+        }
         Ok(outcome)
     }
 

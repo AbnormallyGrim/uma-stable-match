@@ -19,6 +19,25 @@ service Serve {
   rpc AddCount(AddCountRequest) returns (CountResponse);
   // A running total, as for AddCount.
   rpc GetCount(GetCountRequest) returns (CountResponse);
+
+  // The calls below answer once the service keeps the site's club data in its own tables
+  // (`TABLES=clubs`), and are UNAVAILABLE until then. From then on, GetClubs, PutClubs and
+  // DeleteClubs use those tables too, and are never UNAVAILABLE for being behind.
+
+  // Clubs' exact median paces in a game month. With no IDs, every one the service keeps.
+  rpc GetMedians(GetNumbersRequest) returns (NumbersResponse);
+  // Stores clubs' exact median paces in a game month, replacing theirs, and keeps every median of
+  // that month for `keep_ms` from now.
+  rpc PutMedians(PutNumbersRequest) returns (PutNumbersResponse);
+  // Trainers' paces in a game month, kept as priors for the next one. IDs it doesn't have are left
+  // out of the answer.
+  rpc GetPriors(GetNumbersRequest) returns (NumbersResponse);
+  // Stores trainers' paces in a game month, as PutMedians does.
+  rpc PutPriors(PutNumbersRequest) returns (PutNumbersResponse);
+  // A trainer's looked-up pace, or why there isn't one. No pace in the answer if there's none kept.
+  rpc GetPace(GetPaceRequest) returns (GetPaceResponse);
+  // Stores a trainer's looked-up pace for `keep_ms` from now, replacing theirs.
+  rpc PutPace(PutPaceRequest) returns (PutPaceResponse);
 }
 
 // A game month.
@@ -107,4 +126,80 @@ message Member {
   repeated int64 daily_fans = 4;
   optional double prior = 5;
   optional string name = 6;
+}
+
+// A game month as the site labels it, `YYYY-MM`, and IDs in it.
+message GetNumbersRequest {
+  string month = 1;
+  // Club IDs for medians, trainer IDs for priors. Empty asks for every one, for GetMedians.
+  repeated uint64 ids = 2;
+}
+
+message NumbersResponse {
+  repeated IdNumber values = 1;
+}
+
+message PutNumbersRequest {
+  string month = 1;
+  repeated IdNumber values = 2;
+  uint64 keep_ms = 3;
+}
+
+message PutNumbersResponse {}
+
+message IdNumber {
+  uint64 id = 1;
+  double value = 2;
+}
+
+message GetPaceRequest {
+  // The site's keyed hash of the trainer ID, so the service never holds trainer IDs for paces.
+  string trainer = 1;
+  // Unset for the current game month.
+  optional Period period = 2;
+}
+
+message GetPaceResponse {
+  optional Pace pace = 1;
+}
+
+message PutPaceRequest {
+  string trainer = 1;
+  // Unset for the current game month.
+  optional Period period = 2;
+  Pace pace = 3;
+  uint64 keep_ms = 4;
+}
+
+message PutPaceResponse {}
+
+// What a trainer's lookup found.
+message Pace {
+  oneof outcome {
+    // Their fan counts this month.
+    PaceFans fans = 1;
+    // Their daily gain, from somewhere other than this month's fan counts.
+    PaceGain gain = 2;
+    // Why there's no pace.
+    PaceFailure failure = 3;
+  }
+}
+
+message PaceFans {
+  repeated int64 daily_fans = 1;
+  optional Period period = 2;
+  optional uint64 circle_id = 3;
+}
+
+message PaceGain {
+  double pace = 1;
+  optional uint64 circle_id = 2;
+}
+
+enum PaceFailure {
+  PACE_FAILURE_UNSPECIFIED = 0;
+  PACE_FAILURE_NOT_FOUND = 1;
+  PACE_FAILURE_NOT_ENOUGH_DATA = 2;
+  PACE_FAILURE_INVALID_ID = 3;
+  PACE_FAILURE_NO_FAN_DATA = 4;
 }

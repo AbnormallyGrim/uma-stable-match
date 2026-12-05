@@ -17,6 +17,7 @@ use tokio::time::timeout;
 use tracing::{Instrument, Span};
 use uma_stable_match_umamoe_client::Circle;
 
+use crate::data_service::{DataService, Numbers};
 use crate::pool::{game_month, Period};
 use crate::scanner::ScanConfig;
 use crate::traces::in_trace;
@@ -87,6 +88,9 @@ pub enum SharedCacheError {
 #[derive(Debug, Clone, Default)]
 pub struct SharedCache {
     backend: Backend,
+    // The data service, once it keeps the site's club data in its tables (`TABLES=clubs`):
+    // medians, priors and paces go there, and to Redis only when it doesn't answer.
+    tables: Option<DataService>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -210,7 +214,30 @@ impl SharedCache {
                 secret: Arc::new(secret),
                 healthy: Arc::new(AtomicBool::new(true)),
             }),
+            tables: None,
         })
+    }
+
+    /// Keeps the site's club data (clubs, medians, priors, paces) in the data service's tables,
+    /// for `TABLES=clubs`: reads and writes go there, and to Redis only when it doesn't answer.
+    pub fn with_club_tables(self, data: DataService) -> Self {
+        Self {
+            tables: Some(data),
+            ..self
+        }
+    }
+
+    /// The data service, if it keeps the club data. See [`SharedCache::with_club_tables`].
+    pub(crate) fn club_tables(&self) -> Option<&DataService> {
+        self.tables.as_ref()
+    }
+
+    /// The keyed hash standing in for a trainer ID, or `None` without Redis's key secret.
+    pub(crate) fn trainer_hash(&self, viewer_id: u64) -> Option<String> {
+        match &self.backend {
+            Backend::None => None,
+            Backend::Redis(redis) => Some(trainer_digest(&redis.secret, viewer_id)),
+        }
     }
 
     /// Whether values are actually shared.
@@ -405,22 +432,67 @@ impl SharedCache {
     /// Records clubs' exact medians for a game month (`YYYY-MM`), keeping them for `ttl` after the
     /// last write. Failures are ignored.
     pub(crate) async fn store_medians(&self, month: &str, medians: &[(u64, f64)], ttl: Duration) {
+        if self
+            .put_numbers(Numbers::Medians, month, medians, ttl)
+            .await
+        {
+            return;
+        }
         self.store_hash(&medians_key(month), medians, ttl).await;
+    }
+
+    // Whether the data service, keeping the club data, stored them.
+    async fn put_numbers(
+        &self,
+        kind: Numbers,
+        month: &str,
+        values: &[(u64, f64)],
+        ttl: Duration,
+    ) -> bool {
+        match &self.tables {
+            Some(data) if !values.is_empty() => data.put_numbers(kind, month, values, ttl).await,
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    // The data service's numbers for `ids`, in order, if it keeps the club data and answered.
+    async fn numbers_of(
+        &self,
+        kind: Numbers,
+        month: &str,
+        ids: &[u64],
+    ) -> Option<Vec<Option<f64>>> {
+        let data = self.tables.as_ref()?;
+        if ids.is_empty() {
+            return Some(Vec::new());
+        }
+        let found = data.numbers(kind, month, ids).await?;
+        Some(ids.iter().map(|id| found.get(id).copied()).collect())
     }
 
     /// Records trainers' paces in a game month (`YYYY-MM`), as priors for the next month, keeping
     /// them for `ttl` after the last write. Failures are ignored.
     pub(crate) async fn store_priors(&self, month: &str, paces: &[(u64, f64)], ttl: Duration) {
+        if self.put_numbers(Numbers::Priors, month, paces, ttl).await {
+            return;
+        }
         self.store_hash(&priors_key(month), paces, ttl).await;
     }
 
     /// The paces stored by [`SharedCache::store_priors`] for these trainers, in order.
     pub(crate) async fn priors(&self, month: &str, viewer_ids: &[u64]) -> Vec<Option<f64>> {
+        if let Some(found) = self.numbers_of(Numbers::Priors, month, viewer_ids).await {
+            return found;
+        }
         self.hash_values(&priors_key(month), viewer_ids).await
     }
 
     /// The exact medians stored for these clubs in a game month (`YYYY-MM`), in order.
     pub(crate) async fn medians_of(&self, month: &str, circle_ids: &[u64]) -> Vec<Option<f64>> {
+        if let Some(found) = self.numbers_of(Numbers::Medians, month, circle_ids).await {
+            return found;
+        }
         self.hash_values(&medians_key(month), circle_ids).await
     }
 
@@ -465,6 +537,11 @@ impl SharedCache {
     /// The exact medians stored for a game month (`YYYY-MM`), or none without Redis or if it
     /// doesn't answer.
     pub(crate) async fn medians(&self, month: &str) -> Vec<(u64, f64)> {
+        if let Some(data) = &self.tables {
+            if let Some(found) = data.numbers(Numbers::Medians, month, &[]).await {
+                return found.into_iter().collect();
+            }
+        }
         let Backend::Redis(redis) = &self.backend else {
             return Vec::new();
         };

@@ -26,15 +26,59 @@ enum Mode {
 // A write the pretend service took: the call, the month and the club IDs.
 type Write = (&'static str, Option<(i32, u32)>, Vec<u64>);
 
+type Shared<K, V> = Arc<std::sync::Mutex<HashMap<K, V>>>;
+
 #[derive(Clone)]
 struct Pretend {
     clubs: HashMap<u64, proto::ClubDetails>,
     mode: Mode,
     calls: Arc<AtomicUsize>,
     writes: Arc<std::sync::Mutex<Vec<Write>>>,
+    // Medians and priors by (call kind, month, ID), and paces by (trainer, month).
+    numbers: Shared<(&'static str, String, u64), f64>,
+    paces: Shared<(String, Option<(i32, u32)>), proto::Pace>,
 }
 
 impl Pretend {
+    fn get_numbers(
+        &self,
+        kind: &'static str,
+        request: proto::GetNumbersRequest,
+    ) -> Result<Response<proto::NumbersResponse>, Status> {
+        if self.mode == Mode::Unavailable {
+            return Err(Status::unavailable("unavailable"));
+        }
+        let numbers = self.numbers.lock().unwrap();
+        let mut values: Vec<_> = numbers
+            .iter()
+            .filter(|((k, month, id), _)| {
+                *k == kind
+                    && *month == request.month
+                    && (request.ids.is_empty() || request.ids.contains(id))
+            })
+            .map(|((_, _, id), value)| proto::IdNumber {
+                id: *id,
+                value: *value,
+            })
+            .collect();
+        values.sort_by_key(|number| number.id);
+        Ok(Response::new(proto::NumbersResponse { values }))
+    }
+
+    fn put_numbers(
+        &self,
+        kind: &'static str,
+        request: proto::PutNumbersRequest,
+    ) -> Result<Response<proto::PutNumbersResponse>, Status> {
+        let ids = request.values.iter().map(|number| number.id).collect();
+        self.take((kind, None, ids))?;
+        let mut numbers = self.numbers.lock().unwrap();
+        for number in request.values {
+            numbers.insert((kind, request.month.clone(), number.id), number.value);
+        }
+        Ok(Response::new(proto::PutNumbersResponse {}))
+    }
+
     fn take(&self, write: Write) -> Result<(), Status> {
         match self.mode {
             Mode::ReadOnly => Err(Status::unimplemented("unimplemented")),
@@ -119,6 +163,61 @@ impl Serve for Pretend {
             Mode::Answer | Mode::Slow => Ok(Response::new(proto::CountResponse { total: 42 })),
         }
     }
+
+    async fn get_medians(
+        &self,
+        request: Request<proto::GetNumbersRequest>,
+    ) -> Result<Response<proto::NumbersResponse>, Status> {
+        self.get_numbers("medians", request.into_inner())
+    }
+
+    async fn put_medians(
+        &self,
+        request: Request<proto::PutNumbersRequest>,
+    ) -> Result<Response<proto::PutNumbersResponse>, Status> {
+        self.put_numbers("medians", request.into_inner())
+    }
+
+    async fn get_priors(
+        &self,
+        request: Request<proto::GetNumbersRequest>,
+    ) -> Result<Response<proto::NumbersResponse>, Status> {
+        self.get_numbers("priors", request.into_inner())
+    }
+
+    async fn put_priors(
+        &self,
+        request: Request<proto::PutNumbersRequest>,
+    ) -> Result<Response<proto::PutNumbersResponse>, Status> {
+        self.put_numbers("priors", request.into_inner())
+    }
+
+    async fn get_pace(
+        &self,
+        request: Request<proto::GetPaceRequest>,
+    ) -> Result<Response<proto::GetPaceResponse>, Status> {
+        if self.mode == Mode::Unavailable {
+            return Err(Status::unavailable("unavailable"));
+        }
+        let request = request.into_inner();
+        let key = (request.trainer, request.period.map(|p| (p.year, p.month)));
+        let pace = self.paces.lock().unwrap().get(&key).cloned();
+        Ok(Response::new(proto::GetPaceResponse { pace }))
+    }
+
+    async fn put_pace(
+        &self,
+        request: Request<proto::PutPaceRequest>,
+    ) -> Result<Response<proto::PutPaceResponse>, Status> {
+        let request = request.into_inner();
+        let period = request.period.map(|p| (p.year, p.month));
+        self.take(("put_pace", period, vec![]))?;
+        self.paces
+            .lock()
+            .unwrap()
+            .insert((request.trainer, period), request.pace.unwrap_or_default());
+        Ok(Response::new(proto::PutPaceResponse {}))
+    }
 }
 
 fn proto_club(circle_id: u64, name: &str) -> proto::ClubDetails {
@@ -176,6 +275,8 @@ async fn pretend_writes(
             .collect(),
         mode,
         calls: calls.clone(),
+        numbers: Arc::default(),
+        paces: Arc::default(),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -445,4 +546,79 @@ async fn a_total_it_cant_give_leaves_club_reads_alone() {
             assert_eq!(calls.load(Ordering::SeqCst), 1);
         }
     }
+}
+
+#[tokio::test]
+async fn medians_and_priors_go_to_the_data_service_once_it_keeps_club_data() {
+    let (data, _, writes) = pretend_writes(&[], Mode::Answer).await;
+    let shared = SharedCache::none().with_club_tables(data);
+    let keep = Duration::from_secs(60);
+    shared
+        .store_medians("2026-12", &[(1, 2.5), (2, 3.5)], keep)
+        .await;
+    shared.store_priors("2026-12", &[(9, 0.75)], keep).await;
+    assert_eq!(
+        shared.medians_of("2026-12", &[2, 3]).await,
+        [Some(3.5), None]
+    );
+    let mut all = shared.medians("2026-12").await;
+    all.sort_by_key(|(id, _)| *id);
+    assert_eq!(all, [(1, 2.5), (2, 3.5)]);
+    assert_eq!(shared.priors("2026-12", &[9]).await, [Some(0.75)]);
+    assert!(shared.priors("2026-11", &[9]).await == [None]);
+    assert_eq!(writes.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn without_an_answer_club_data_falls_back() {
+    let (data, _) = pretend(&[], Mode::Unavailable).await;
+    let shared = SharedCache::none().with_club_tables(data);
+    // No Redis here, so the fallback finds nothing, rather than failing.
+    assert_eq!(shared.medians_of("2026-12", &[1]).await, [None]);
+    assert!(shared.medians("2026-12").await.is_empty());
+}
+
+// Needs Redis: runs only when `REDIS_TEST_URL` is set, as in `tests/redis.rs`.
+#[tokio::test]
+async fn with_club_tables_redis_is_neither_read_nor_written_while_the_service_answers() {
+    let Some(url) = std::env::var("REDIS_TEST_URL")
+        .ok()
+        .and_then(|url| RedisUrl::parse(&url))
+    else {
+        eprintln!("skipped: set REDIS_TEST_URL to run the Redis tests");
+        return;
+    };
+    let secret = KeySecret::parse("made-up-secret-made-up-secret-0003").unwrap();
+    let redis = SharedCache::connect(&url, secret).await.unwrap();
+    let only_in_redis = fastrand::u64(100_000_000_000..900_000_000_000);
+    let stored = stored_club(proto_club(only_in_redis, "From Redis")).unwrap();
+    redis
+        .set(
+            &club_key(only_in_redis, None),
+            &stored,
+            Duration::from_secs(60),
+        )
+        .await;
+    let (data, _, writes) = pretend_writes(&[], Mode::Answer).await;
+    let shared = redis.clone().with_club_tables(data.clone());
+    let (_umamoe, source) = umamoe(1).await;
+    let details = details(&source, shared).with_data_service(data);
+    // The data service doesn't have it, so it's fetched, not read from Redis, and stored there
+    // rather than in Redis.
+    let club = details
+        .get(only_in_redis, Priority::Interactive)
+        .await
+        .unwrap();
+    assert_eq!(club.name, "From uma.moe");
+    assert!(writes
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(call, _, _)| *call == "put"));
+    let in_redis = redis
+        .get::<StoredClub>(&club_key(only_in_redis, None))
+        .await
+        .unwrap();
+    assert_eq!(in_redis.club.name, "From Redis");
+    redis.delete(&club_key(only_in_redis, None)).await;
 }

@@ -65,7 +65,7 @@ pub use pool::{
 };
 pub use priors::{CLUB_BLEND_DAYS, CLUB_PRIOR_K};
 pub use recommendations::MatchSettings;
-pub use run::{run, RunError};
+pub use run::{run, with_club_tables, RunError};
 pub use scanner::{install, load_scan, Installed, Scan, ScanConfig, ScanError};
 pub use scheduler::follow_scans;
 pub use sentry_setup::init_sentry;

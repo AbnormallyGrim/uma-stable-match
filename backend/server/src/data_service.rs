@@ -180,36 +180,42 @@ impl DataService {
         Some(found)
     }
 
-    /// Stores `clubs` for `period`, alongside Redis. Best effort: a failure is logged and
-    /// counted, and doesn't stop reads, since Redis has the clubs. Skipped while reads are.
-    pub(crate) async fn put_clubs(&self, period: Option<Period>, clubs: &[StoredClub]) {
+    /// Stores `clubs` for `period`. Best effort: a failure is logged and counted, and doesn't stop
+    /// reads. Skipped while reads are. Returns whether every club was stored.
+    pub(crate) async fn put_clubs(&self, period: Option<Period>, clubs: &[StoredClub]) -> bool {
+        let mut stored = true;
         for chunk in clubs.chunks(MAX_CLUBS_PER_CALL) {
             let request = proto::PutClubsRequest {
                 period: proto_period(period),
                 clubs: chunk.iter().cloned().map(club_details).collect(),
             };
             let mut client = self.client.clone();
-            self.write(
-                "put",
-                async move { client.put_clubs(request).await.map(drop) },
-            )
-            .await;
+            stored &= self
+                .write(
+                    "put",
+                    async move { client.put_clubs(request).await.map(drop) },
+                )
+                .await;
         }
+        stored
     }
 
-    /// Drops `ids` for `period`, alongside Redis. Best effort, like [`Self::put_clubs`].
-    pub(crate) async fn delete_clubs(&self, period: Option<Period>, ids: &[u64]) {
+    /// Drops `ids` for `period`. Best effort, like [`Self::put_clubs`].
+    pub(crate) async fn delete_clubs(&self, period: Option<Period>, ids: &[u64]) -> bool {
+        let mut dropped = true;
         for chunk in ids.chunks(MAX_CLUBS_PER_CALL) {
             let request = proto::DeleteClubsRequest {
                 period: proto_period(period),
                 circle_ids: chunk.to_vec(),
             };
             let mut client = self.client.clone();
-            self.write("delete", async move {
-                client.delete_clubs(request).await.map(drop)
-            })
-            .await;
+            dropped &= self
+                .write("delete", async move {
+                    client.delete_clubs(request).await.map(drop)
+                })
+                .await;
         }
+        dropped
     }
 
     /// Adds `by` to the total `name`, alongside Redis. Best effort, like [`Self::put_clubs`].
@@ -223,6 +229,129 @@ impl DataService {
             client.add_count(request).await.map(drop)
         })
         .await;
+    }
+
+    /// Clubs' exact medians (`Numbers::Medians`) or trainers' priors in a game month (`YYYY-MM`),
+    /// for `ids`, or every one with no IDs; `None` if the service didn't answer.
+    pub(crate) async fn numbers(
+        &self,
+        kind: Numbers,
+        month: &str,
+        ids: &[u64],
+    ) -> Option<HashMap<u64, f64>> {
+        let call = kind.call("get");
+        if utc_now().timestamp_millis() < self.skip_until.load(Ordering::Relaxed) {
+            count_read(call, "skipped");
+            return None;
+        }
+        let request = proto::GetNumbersRequest {
+            month: month.to_owned(),
+            ids: ids.to_vec(),
+        };
+        let mut client = self.client.clone();
+        let reply = tokio::time::timeout(self.timeout, async move {
+            match kind {
+                Numbers::Medians => client.get_medians(request).await,
+                Numbers::Priors => client.get_priors(request).await,
+            }
+        })
+        .await;
+        match reply {
+            Ok(Ok(response)) => Some(
+                response
+                    .into_inner()
+                    .values
+                    .into_iter()
+                    .map(|number| (number.id, number.value))
+                    .collect(),
+            ),
+            Ok(Err(status)) => {
+                count_read(call, &format!("{:?}", status.code()));
+                None
+            }
+            Err(_) => {
+                count_read(call, "timed out");
+                None
+            }
+        }
+    }
+
+    /// Stores medians or priors for a game month, keeping the whole month for `keep` from now.
+    /// Returns whether they were stored.
+    pub(crate) async fn put_numbers(
+        &self,
+        kind: Numbers,
+        month: &str,
+        values: &[(u64, f64)],
+        keep: Duration,
+    ) -> bool {
+        let request = proto::PutNumbersRequest {
+            month: month.to_owned(),
+            values: values
+                .iter()
+                .map(|&(id, value)| proto::IdNumber { id, value })
+                .collect(),
+            keep_ms: u64::try_from(keep.as_millis()).unwrap_or(u64::MAX),
+        };
+        let mut client = self.client.clone();
+        self.write(kind.call("put"), async move {
+            match kind {
+                Numbers::Medians => client.put_medians(request).await.map(drop),
+                Numbers::Priors => client.put_priors(request).await.map(drop),
+            }
+        })
+        .await
+    }
+
+    /// The stored pace for a trainer's keyed hash in a month: `Some(None)` if there's none,
+    /// `None` if the service didn't answer.
+    pub(crate) async fn pace(
+        &self,
+        trainer: &str,
+        period: Option<Period>,
+    ) -> Option<Option<proto::Pace>> {
+        const CALL: &str = "get_pace";
+        if utc_now().timestamp_millis() < self.skip_until.load(Ordering::Relaxed) {
+            count_read(CALL, "skipped");
+            return None;
+        }
+        let request = proto::GetPaceRequest {
+            trainer: trainer.to_owned(),
+            period: proto_period(period),
+        };
+        let mut client = self.client.clone();
+        match tokio::time::timeout(self.timeout, client.get_pace(request)).await {
+            Ok(Ok(response)) => Some(response.into_inner().pace),
+            Ok(Err(status)) => {
+                count_read(CALL, &format!("{:?}", status.code()));
+                None
+            }
+            Err(_) => {
+                count_read(CALL, "timed out");
+                None
+            }
+        }
+    }
+
+    /// Stores a trainer's pace for `keep` from now. Returns whether it was stored.
+    pub(crate) async fn put_pace(
+        &self,
+        trainer: &str,
+        period: Option<Period>,
+        pace: proto::Pace,
+        keep: Duration,
+    ) -> bool {
+        let request = proto::PutPaceRequest {
+            trainer: trainer.to_owned(),
+            period: proto_period(period),
+            pace: Some(pace),
+            keep_ms: u64::try_from(keep.as_millis()).unwrap_or(u64::MAX),
+        };
+        let mut client = self.client.clone();
+        self.write("put_pace", async move {
+            client.put_pace(request).await.map(drop)
+        })
+        .await
     }
 
     /// The total `name`, or `None` if the service didn't answer or doesn't have it yet. A failure
@@ -248,26 +377,27 @@ impl DataService {
         }
     }
 
+    // Whether the write went through.
     async fn write(
         &self,
         call: &'static str,
         sent: impl std::future::Future<Output = Result<(), Status>>,
-    ) {
+    ) -> bool {
         if utc_now().timestamp_millis() < self.skip_until.load(Ordering::Relaxed) {
             count_write(call, "skipped");
-            return;
+            return false;
         }
         let reason = match tokio::time::timeout(self.timeout, sent).await {
-            Ok(Ok(())) => return count_write(call, "ok"),
+            Ok(Ok(())) => {
+                count_write(call, "ok");
+                return true;
+            }
             Ok(Err(status)) => format!("{:?}", status.code()),
             Err(_) => "timed out".to_owned(),
         };
         count_write(call, "error");
-        tracing::warn!(
-            call,
-            reason,
-            "writing clubs to the data service failed; Redis has them"
-        );
+        tracing::warn!(call, reason, "writing to the data service failed");
+        false
     }
 
     fn failed<T>(&self, reason: &str) -> Option<T> {
@@ -283,6 +413,26 @@ impl DataService {
             );
         }
         None
+    }
+}
+
+/// Medians or priors, as the data service keeps them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Numbers {
+    /// Clubs' exact median paces.
+    Medians,
+    /// Trainers' paces kept as priors.
+    Priors,
+}
+
+impl Numbers {
+    fn call(self, op: &'static str) -> &'static str {
+        match (self, op) {
+            (Self::Medians, "get") => "get_medians",
+            (Self::Medians, _) => "put_medians",
+            (Self::Priors, "get") => "get_priors",
+            (Self::Priors, _) => "put_priors",
+        }
     }
 }
 

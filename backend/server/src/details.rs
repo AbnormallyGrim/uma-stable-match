@@ -257,16 +257,19 @@ impl ClubDetails {
         inner
             .cache
             .try_get_with((circle_id, period), async {
-                let from_data = match inner.data.get() {
-                    Some(data) => data
-                        .clubs(&[circle_id], period)
-                        .await
-                        .and_then(|mut found| found.remove(&circle_id))
-                        .map(|stored| (stored, "data_service")),
+                let answer = match data(inner) {
+                    Some(data) => data.clubs(&[circle_id], period).await,
                     None => None,
                 };
+                // With the club data in the data service, its answer is the one: a club it
+                // doesn't have is fetched, not read from Redis.
+                let authoritative = answer.is_some() && in_tables(inner);
+                let from_data = answer
+                    .and_then(|mut found| found.remove(&circle_id))
+                    .map(|stored| (stored, "data_service"));
                 let found = match from_data {
                     Some(found) => Some(found),
+                    None if authoritative => None,
                     None => inner
                         .shared
                         .get::<StoredClub>(&club_key(circle_id, period))
@@ -317,7 +320,7 @@ impl ClubDetails {
         let period = self.period();
         self.inner.cache.invalidate(&(circle_id, period)).await;
         self.inner.shared.delete(&club_key(circle_id, period)).await;
-        if let Some(data) = self.inner.data.get() {
+        if let Some(data) = data(&self.inner) {
             data.delete_clubs(period, &[circle_id]).await;
         }
     }
@@ -328,8 +331,20 @@ impl ClubDetails {
         let due_ms = match self.inner.cache.get(&(circle_id, period)).await {
             Some(entry) => entry.due_ms,
             None => {
-                let key = club_key(circle_id, period);
-                self.inner.shared.get::<StoredClub>(&key).await?.due_ms?
+                let kept = match self.inner.shared.club_tables() {
+                    Some(data) => data
+                        .clubs(&[circle_id], period)
+                        .await
+                        .map(|mut found| found.remove(&circle_id)),
+                    None => None,
+                };
+                match kept {
+                    Some(stored) => stored?.due_ms?,
+                    None => {
+                        let key = club_key(circle_id, period);
+                        self.inner.shared.get::<StoredClub>(&key).await?.due_ms?
+                    }
+                }
             }
         };
         DateTime::from_timestamp_millis(due_ms)
@@ -389,14 +404,17 @@ impl ClubDetails {
     pub(crate) async fn load_shared(&self, ids: &[u64]) -> Vec<Arc<Club>> {
         let inner = &self.inner;
         let period = self.period();
-        let mut from_data = match inner.data.get() {
-            Some(data) => data.clubs(ids, period).await.unwrap_or_default(),
-            None => HashMap::new(),
+        let answer = match data(inner) {
+            Some(data) => data.clubs(ids, period).await,
+            None => None,
         };
+        // With the club data in the data service, clubs it doesn't have aren't read from Redis.
+        let authoritative = answer.is_some() && in_tables(inner);
+        let mut from_data = answer.unwrap_or_default();
         let rest: Vec<u64> = ids
             .iter()
             .copied()
-            .filter(|id| !from_data.contains_key(id))
+            .filter(|id| !authoritative && !from_data.contains_key(id))
             .collect();
         let keys: Vec<String> = rest.iter().map(|&id| club_key(id, period)).collect();
         let mut from_redis: HashMap<u64, StoredClub> = rest
@@ -625,12 +643,16 @@ async fn store(
         last_updated,
         due_ms: Some(due.timestamp_millis()),
     };
-    inner
-        .shared
-        .set(&club_key(circle_id, period), &stored, keep)
-        .await;
-    if let Some(data) = inner.data.get() {
-        data.put_clubs(period, std::slice::from_ref(&stored)).await;
+    let kept = match data(inner) {
+        Some(data) => data.put_clubs(period, std::slice::from_ref(&stored)).await,
+        None => false,
+    };
+    // With the club data in the data service, Redis is written only when it didn't take it.
+    if !(kept && in_tables(inner)) {
+        inner
+            .shared
+            .set(&club_key(circle_id, period), &stored, keep)
+            .await;
     }
     Entry::from(stored)
 }
@@ -660,6 +682,16 @@ async fn blend_in_priors(inner: &Inner, circle_id: u64, period: Option<Period>, 
         .priors
         .attach(&inner.shared, circle_id, club, fallback)
         .await;
+}
+
+// The data service clubs are read from and written to, if any.
+fn data(inner: &Inner) -> Option<&DataService> {
+    inner.data.get().or_else(|| inner.shared.club_tables())
+}
+
+// Whether the data service keeps the club data (`TABLES=clubs`), so its answers are the only ones.
+fn in_tables(inner: &Inner) -> bool {
+    inner.shared.club_tables().is_some()
 }
 
 fn listed_rank(inner: &Inner, circle_id: u64) -> u32 {
