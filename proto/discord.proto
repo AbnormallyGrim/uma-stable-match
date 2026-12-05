@@ -1,0 +1,465 @@
+// The Discord bot's data, kept by the data service when `TABLES` has `discord`.
+//
+// Discord IDs never reach the service: the site sends a keyed hash of one (`owner`), and seals the
+// IDs it needs back (`*_sealed`). A call answered FAILED_PRECONDITION means the service doesn't
+// keep this data, and the site uses Redis.
+syntax = "proto3";
+
+package discord.v1;
+
+service Discord {
+  // Clubs linked to Discord servers.
+
+  // Links a club to a server, moving it from any other, which drops its category and problem.
+  rpc LinkClub(LinkClubRequest) returns (DepartureResponse);
+  // Forgets a club's link and settings.
+  rpc UnlinkClub(ClubRequest) returns (DepartureResponse);
+  // Changes a club's settings, only while it's still linked to `guild_id`.
+  rpc UpdateClub(UpdateClubRequest) returns (DoneResponse);
+  // For each club, whether it's linked, open and has no problem.
+  rpc TakesApplications(ClubsRequest) returns (FlagsResponse);
+  // A linked club's settings.
+  rpc GetClub(ClubRequest) returns (GetClubResponse);
+  // The clubs linked to a server, lowest ID first.
+  rpc ClubsOn(GuildRequest) returns (ClubsResponse);
+
+  // Trainers people prove they own.
+
+  // Stores `key` for the owner and trainer, unless one is pending; see the response.
+  rpc StartVerification(StartVerificationRequest) returns (StartVerificationResponse);
+  // The owner's pending key for a trainer.
+  rpc PendingKey(OwnerTrainerRequest) returns (PendingKeyResponse);
+  // Every pending key of the owner, longest-lasting first, with any recent check.
+  rpc PendingLinks(OwnerRequest) returns (PendingLinksResponse);
+  // Forgets a pending key and its check.
+  rpc DiscardVerification(OwnerTrainerRequest) returns (EmptyResponse);
+  // Links a trainer to the owner, taking it from anyone else, and forgets the pending key. Not
+  // done when the owner already has `max_linked` other trainers.
+  rpc LinkTrainer(LinkTrainerRequest) returns (DoneResponse);
+  // Unlinks a trainer from the owner. Done if the owner had it.
+  rpc UnlinkTrainer(OwnerTrainerRequest) returns (DoneResponse);
+  // The owner's trainers, lowest ID first.
+  rpc LinkedTrainers(OwnerRequest) returns (LinkedTrainersResponse);
+  // Deletes everything kept by the owner's hash: trainers, keys, checks and attempts.
+  rpc ForgetOwner(OwnerRequest) returns (EmptyResponse);
+  // The running or last check of the owner's key for a trainer.
+  rpc GetCheck(OwnerTrainerRequest) returns (GetCheckResponse);
+  // Starts a check unless one is running.
+  rpc BeginCheck(BeginCheckRequest) returns (DoneResponse);
+  // Claims up to `max` checks due by `now_s`, holding each back until `hold_until_s`.
+  rpc ClaimChecks(ClaimChecksRequest) returns (ClaimChecksResponse);
+  // Looks at a check again at `next_s`.
+  rpc RetryCheck(RetryCheckRequest) returns (EmptyResponse);
+  // Ends a check, keeping its outcome for `keep_s`, or deleting it with no outcome.
+  rpc FinishCheck(FinishCheckRequest) returns (EmptyResponse);
+  // Counts an attempt at a rate-limited action in a window of `window_s`.
+  rpc Hit(HitRequest) returns (HitResponse);
+
+  // Ads trainers post to find a club.
+
+  // Posts or replaces the owner's ad, keeping its invites and when it was first posted.
+  rpc SaveAd(SaveAdRequest) returns (EmptyResponse);
+  // The owner's ad, on the board or not.
+  rpc GetAd(OwnerRequest) returns (GetAdResponse);
+  // The ads on the board at `now_s`, most recently renewed first.
+  rpc AdBoard(AdBoardRequest) returns (AdBoardResponse);
+  // Notes a club's invite to the ad's trainer.
+  rpc InviteToAd(InviteToAdRequest) returns (InviteToAdResponse);
+  // Removes a club's invite from the owner's ad.
+  rpc DismissInvite(DismissInviteRequest) returns (DoneResponse);
+  // Deletes the owner's ad.
+  rpc DeleteAd(OwnerRequest) returns (DoneResponse);
+
+  // Applications to clubs.
+
+  // Saves an application unless the owner has one pending to the club or is out for the day.
+  rpc CreateApplication(CreateApplicationRequest) returns (CreateApplicationResponse);
+  // Takes back an application as if it was never sent.
+  rpc DiscardApplication(ApplicationRequest) returns (EmptyResponse);
+  // Notes an application's ticket. Done if it still exists.
+  rpc AttachApplication(AttachApplicationRequest) returns (DoneResponse);
+  // Answers a pending application. Done if it was pending.
+  rpc AnswerApplication(AnswerApplicationRequest) returns (DoneResponse);
+  // An application.
+  rpc GetApplication(ApplicationRequest) returns (GetApplicationResponse);
+  // A club's applications, newest first.
+  rpc ClubApplications(ClubRequest) returns (ApplicationsResponse);
+  // The owner's applications, newest first.
+  rpc OwnerApplications(OwnerRequest) returns (ApplicationsResponse);
+
+  // Sign-in sessions ended early.
+
+  // Ends a session until it would have expired.
+  rpc RevokeSession(RevokeSessionRequest) returns (EmptyResponse);
+  // Ends every session the owner started before `now_s`.
+  rpc EndSessions(EndSessionsRequest) returns (EmptyResponse);
+  // Whether a session hasn't been ended. Done if it's still valid.
+  rpc SessionValid(SessionValidRequest) returns (DoneResponse);
+}
+
+message EmptyResponse {}
+
+message DoneResponse {
+  bool done = 1;
+}
+
+message OwnerRequest {
+  string owner = 1;
+}
+
+message OwnerTrainerRequest {
+  string owner = 1;
+  uint64 trainer_id = 2;
+}
+
+message ClubRequest {
+  uint64 circle_id = 1;
+}
+
+message ClubsRequest {
+  repeated uint64 circle_ids = 1;
+}
+
+message ClubsResponse {
+  repeated uint64 circle_ids = 1;
+}
+
+message GuildRequest {
+  uint64 guild_id = 1;
+}
+
+message FlagsResponse {
+  repeated bool flags = 1;
+}
+
+// --- Clubs ---
+
+message LinkClubRequest {
+  uint64 circle_id = 1;
+  uint64 guild_id = 2;
+}
+
+// The server a club left and how many clubs are still linked to it, if it left one.
+message DepartureResponse {
+  optional uint64 guild_id = 1;
+  uint64 remaining = 2;
+}
+
+message UpdateClubRequest {
+  uint64 circle_id = 1;
+  uint64 guild_id = 2;
+  // Unset leaves a setting as it is.
+  optional Category category = 3;
+  optional bool auto_join = 4;
+  optional bool open = 5;
+  optional string leader_sealed = 6;
+  optional TicketName ticket_name = 7;
+}
+
+// The category for a club's channels; no ID clears it.
+message Category {
+  optional uint64 id = 1;
+}
+
+// How a club's ticket channels are named: a prefix, a whole name, or neither for the default.
+message TicketName {
+  optional string prefix = 1;
+  optional string name = 2;
+}
+
+message GetClubResponse {
+  optional LinkedClub club = 1;
+}
+
+message LinkedClub {
+  uint64 guild_id = 1;
+  optional uint64 category_id = 2;
+  bool auto_join = 3;
+  bool open = 4;
+  optional string problem = 5;
+  optional string leader_sealed = 6;
+  TicketName ticket_name = 7;
+}
+
+// --- Trainers ---
+
+message StartVerificationRequest {
+  string owner = 1;
+  uint64 trainer_id = 2;
+  string key = 3;
+  uint64 lifetime_s = 4;
+}
+
+// The pending key and the seconds it has left; no key if `key` is someone else's.
+message StartVerificationResponse {
+  optional string key = 1;
+  uint64 expires_in_s = 2;
+}
+
+message PendingKeyResponse {
+  optional string key = 1;
+}
+
+message PendingLinksResponse {
+  repeated PendingLink links = 1;
+}
+
+message PendingLink {
+  uint64 trainer_id = 1;
+  string key = 2;
+  uint64 expires_in_s = 3;
+  optional Check check = 4;
+}
+
+message Check {
+  CheckState state = 1;
+  // When the check ends, while it's running.
+  optional uint64 until_s = 2;
+}
+
+enum CheckState {
+  CHECK_STATE_UNSPECIFIED = 0;
+  CHECK_STATE_CHECKING = 1;
+  CHECK_STATE_MISSING = 2;
+  CHECK_STATE_NOT_FOUND = 3;
+  CHECK_STATE_TOO_MANY = 4;
+}
+
+message LinkTrainerRequest {
+  string owner = 1;
+  uint64 trainer_id = 2;
+  string name = 3;
+  uint64 max_linked = 4;
+}
+
+message LinkedTrainersResponse {
+  repeated LinkedTrainer trainers = 1;
+}
+
+message LinkedTrainer {
+  uint64 trainer_id = 1;
+  optional string name = 2;
+}
+
+message GetCheckResponse {
+  optional Check check = 1;
+}
+
+message BeginCheckRequest {
+  string owner = 1;
+  uint64 trainer_id = 2;
+  uint64 until_s = 3;
+  uint64 next_s = 4;
+  // How long to keep the check.
+  uint64 keep_s = 5;
+}
+
+message ClaimChecksRequest {
+  uint64 now_s = 1;
+  uint64 hold_until_s = 2;
+  uint32 max = 3;
+}
+
+message ClaimChecksResponse {
+  repeated DueCheck checks = 1;
+}
+
+message DueCheck {
+  string owner = 1;
+  uint64 trainer_id = 2;
+}
+
+message RetryCheckRequest {
+  string owner = 1;
+  uint64 trainer_id = 2;
+  uint64 next_s = 3;
+}
+
+message FinishCheckRequest {
+  string owner = 1;
+  uint64 trainer_id = 2;
+  // Unset deletes the check.
+  optional CheckState outcome = 3;
+  uint64 keep_s = 4;
+}
+
+message HitRequest {
+  string owner = 1;
+  // `start` or `check`.
+  string action = 2;
+  uint64 window_s = 3;
+}
+
+// Attempts in the window, and the seconds until it resets.
+message HitResponse {
+  uint64 count = 1;
+  uint64 resets_in_s = 2;
+}
+
+// --- Ads ---
+
+message SaveAdRequest {
+  string owner = 1;
+  AdDetails details = 2;
+  uint64 now_s = 3;
+  uint64 visible_until_s = 4;
+  uint64 keep_until_s = 5;
+}
+
+message AdDetails {
+  string applicant_sealed = 1;
+  uint64 trainer_id = 2;
+  string trainer_name = 3;
+  optional string current_club = 4;
+  optional double pace = 5;
+  optional int64 fans = 6;
+  optional int64 dress = 7;
+  uint32 rank_min = 8;
+  uint32 rank_max = 9;
+  // `required`, `preferred` or `any`.
+  string discord = 10;
+  string language = 11;
+}
+
+message Ad {
+  string owner = 1;
+  AdDetails details = 2;
+  uint64 created_s = 3;
+  uint64 visible_until_s = 4;
+  repeated AdInvite invites = 5;
+}
+
+message AdInvite {
+  uint64 circle_id = 1;
+  uint64 sent_s = 2;
+}
+
+message GetAdResponse {
+  optional Ad ad = 1;
+}
+
+message AdBoardRequest {
+  uint64 now_s = 1;
+  uint32 max = 2;
+}
+
+message AdBoardResponse {
+  repeated Ad ads = 1;
+}
+
+message InviteToAdRequest {
+  string owner = 1;
+  uint64 circle_id = 2;
+  uint64 now_s = 3;
+  uint32 max_invites = 4;
+}
+
+message InviteToAdResponse {
+  Invited invited = 1;
+}
+
+enum Invited {
+  INVITED_UNSPECIFIED = 0;
+  INVITED_SENT = 1;
+  INVITED_GONE = 2;
+  INVITED_FULL = 3;
+  INVITED_ALREADY = 4;
+}
+
+message DismissInviteRequest {
+  string owner = 1;
+  uint64 circle_id = 2;
+}
+
+// --- Applications ---
+
+message ApplicationRequest {
+  string id = 1;
+}
+
+message ApplicationDetails {
+  uint64 circle_id = 1;
+  string club_name = 2;
+  uint64 guild_id = 3;
+  string applicant_sealed = 4;
+  string owner = 5;
+  uint64 trainer_id = 6;
+  string trainer_name = 7;
+  optional string current_club = 8;
+  optional double pace = 9;
+  optional int64 fans = 10;
+}
+
+message CreateApplicationRequest {
+  string id = 1;
+  ApplicationDetails details = 2;
+  uint64 submitted_s = 3;
+  uint64 expires_s = 4;
+  uint32 max_per_day = 5;
+}
+
+message CreateApplicationResponse {
+  Created created = 1;
+}
+
+enum Created {
+  CREATED_UNSPECIFIED = 0;
+  CREATED_SAVED = 1;
+  CREATED_PENDING = 2;
+  CREATED_OVER_LIMIT = 3;
+}
+
+message AttachApplicationRequest {
+  string id = 1;
+  uint64 channel_id = 2;
+  uint64 message_id = 3;
+}
+
+message AnswerApplicationRequest {
+  string id = 1;
+  ApplicationStatus status = 2;
+}
+
+enum ApplicationStatus {
+  APPLICATION_STATUS_UNSPECIFIED = 0;
+  APPLICATION_STATUS_PENDING = 1;
+  APPLICATION_STATUS_ACCEPTED = 2;
+  APPLICATION_STATUS_DECLINED = 3;
+}
+
+message Application {
+  string id = 1;
+  ApplicationDetails details = 2;
+  ApplicationStatus status = 3;
+  uint64 submitted_s = 4;
+  optional uint64 channel_id = 5;
+  optional uint64 message_id = 6;
+}
+
+message GetApplicationResponse {
+  optional Application application = 1;
+}
+
+message ApplicationsResponse {
+  repeated Application applications = 1;
+}
+
+// --- Sessions ---
+
+message RevokeSessionRequest {
+  // A hash of the session's cookie.
+  string token_hash = 1;
+  uint64 expires_s = 2;
+}
+
+message EndSessionsRequest {
+  string owner = 1;
+  uint64 now_s = 2;
+  uint64 keep_s = 3;
+}
+
+message SessionValidRequest {
+  string token_hash = 1;
+  string owner = 2;
+  uint64 started_s = 3;
+}

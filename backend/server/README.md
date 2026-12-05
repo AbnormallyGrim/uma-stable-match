@@ -45,9 +45,9 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 | `SITE_DIR` | none | Required with `SITE_HOST`: the website's files, with an `index.html` |
 | `REDIS_URL` | none | A `redis://` or `rediss://` URL of the Redis that holds the published scans and stored clubs. Unset, there are no clubs to serve. See [Shared cache](#shared-cache) |
 | `REDIS_KEY_SECRET` | none | Required with `REDIS_URL`: at least 32 characters, the same on every instance. Keys the hash that replaces trainer IDs in Redis |
-| `DATA_SERVICE_URL` | none | An `http://` or `https://` URL of the private data service, asked for clubs before Redis and sent every club written to Redis. Set with `DATA_SERVICE_TOKEN`. Unset, clubs come from Redis only. See [Data service](#data-service) |
+| `DATA_SERVICE_URL` | none | An `http://` or `https://` URL of the data service, asked for clubs before Redis and sent every club written to Redis. Set with `DATA_SERVICE_TOKEN`. Unset, clubs come from Redis only. See [Data service](#data-service) |
 | `DATA_SERVICE_TOKEN` | none | Required with `DATA_SERVICE_URL`: at least 32 characters, the token the data service checks |
-| `TABLES` | none | `clubs` keeps clubs, medians, priors and paces in the data service's tables: read and written there, and in Redis only when it doesn't answer. Needs `DATA_SERVICE_URL`. Set on the data service too. See [Club data in the data service](#club-data-in-the-data-service) |
+| `TABLES` | none | A comma-separated list. `clubs` keeps clubs, medians, priors and paces in the data service: read and written there, and in Redis only when it doesn't answer; see [Club data in the data service](#club-data-in-the-data-service). `discord` keeps the Discord bot's data there; see [the Discord README](../discord/README.md#the-data-service). Needs `DATA_SERVICE_URL` |
 | `TURNSTILE_SITE_KEY` | none | Cloudflare Turnstile's public site key, which the web app uses to show the challenge. Set it with the next two to turn on the [human check](#human-check). Unset, the check is off |
 | `TURNSTILE_SECRET_KEY` | none | Required with `TURNSTILE_SITE_KEY`: Turnstile's secret key |
 | `TOKEN_SIGNING_KEY` | none | Required with `TURNSTILE_SITE_KEY` and with `DISCORD_APP_ID`: at least 32 characters, the same on every instance. Signs the tokens the human check issues and Discord's sign-in cookies |
@@ -253,8 +253,6 @@ Still per instance: rate limits.
 
 ### Data service
 
-With `DATA_SERVICE_URL` and `DATA_SERVICE_TOKEN` set, `ClubDetails` asks the private data service for clubs before Redis, over gRPC ([`proto/serve.proto`](../../proto/serve.proto)). It's meant to run next to the server on the same Machine, on localhost. Redis stays the fallback, so nothing is lost if the data service can't answer:
-
 | Situation | What happens |
 |---|---|
 | It has the club | Served from it, the same as a club read from Redis |
@@ -263,15 +261,13 @@ With `DATA_SERVICE_URL` and `DATA_SERVICE_TOKEN` set, `ClubDetails` asks the pri
 
 Every club the server writes to Redis, a club it fetched from uma.moe itself, goes to the data service too (`PutClubs`), and every club it drops from Redis (`forget`) is dropped there (`DeleteClubs`). The data service keeps a club a day past its next refresh, as Redis does (`StoredClub::expires_ms`). These writes are best effort: a failure is logged and counted in `data_service_writes_total`, and doesn't stop reads, since Redis has the club.
 
-The search total works the same way: each counted search adds one in Redis and in the data service (`AddCount`), and `searches_total` reports the data service's total (`GetCount`) once it has one, else Redis's. The data service imports Redis's total once, when it starts, and refuses both calls until it has; a failed `GetCount` is counted in `data_service_read_errors_total` and doesn't make club reads back off.
+The search total works the same way: each counted search adds one in Redis and in the data service (`AddCount`), and `searches_total` reports the data service's total (`GetCount`) once it has one, else Redis's. The data service may refuse both calls until it has a total; a failed `GetCount` is counted in `data_service_read_errors_total` and doesn't make club reads back off.
 
 A batch (`load_shared`) takes what the data service has and reads the rest from Redis in one `MGET`. The data service is `UNAVAILABLE` until its data is current, so a new one changes nothing until it's ready. It starts lazily: an address that doesn't answer is never a start-up error. With [metrics](#metrics) on, `data_service_up`, `data_service_requests_total` and `data_service_errors_total` show how it's doing, and `club_detail_lookups_total{source="data_service"}` counts the clubs it served.
 
 ### Club data in the data service
 
 With `TABLES=clubs`, the data service keeps the club data: clubs, clubs' exact medians, trainers' priors and paces (`GetMedians`, `PutMedians`, `GetPriors`, `PutPriors`, `GetPace`, `PutPace`). Its answer is the one: a club or pace it doesn't have is fetched from uma.moe, not read from Redis, and what's fetched is written to it, not to Redis. Paces are kept under the same keyed hash of the trainer ID as in Redis, so the data service never holds trainer IDs for them.
-
-Redis stays the fallback. When the data service fails, times out or says `UNAVAILABLE` (as it does if its own switch failed), reads and writes go to Redis, as without the setting.
 
 ### Following scans
 

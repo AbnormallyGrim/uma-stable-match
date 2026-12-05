@@ -16,6 +16,7 @@ use redis::Script;
 use tokio::time::timeout;
 
 use crate::config::KeySecret;
+use crate::data::{answer, from_data, proto, DiscordData, Unanswered};
 use crate::sealed::Sealer;
 use crate::store::StoreError;
 use crate::trainer_store::applicant_hash;
@@ -262,6 +263,7 @@ pub struct AdStore {
     conn: ConnectionManager,
     secret: KeySecret,
     sealer: Sealer,
+    data: Option<DiscordData>,
 }
 
 impl std::fmt::Debug for AdStore {
@@ -278,7 +280,14 @@ impl AdStore {
             conn,
             secret,
             sealer,
+            data: None,
         }
+    }
+
+    /// The same store, kept in the data service once it has the bot's data.
+    pub fn with_data(mut self, data: DiscordData) -> Self {
+        self.data = Some(data);
+        self
     }
 
     /// Posts the trainer's ad, or replaces their earlier one, keeping its invites. Either way it's
@@ -309,6 +318,12 @@ impl AdStore {
             ("discord", ad.discord.as_str().to_owned()),
             ("language", ad.language.as_str().to_owned()),
         ];
+        if let Some(saved) = self.save_to_data(&id, ad, now).await {
+            saved?;
+            return self.get(ad.user).await?.ok_or_else(|| {
+                StoreError::DataService("the ad was not found after it was saved".into())
+            });
+        }
         let script = Script::new(SAVE);
         let mut call = script.key(ad_key(&id));
         call.key(BOARD)
@@ -325,9 +340,43 @@ impl AdStore {
             .ok_or_else(|| StoreError::Redis("the ad was not found after it was saved".into()))
     }
 
+    // Saves the ad to the data service: `None` if it doesn't keep ads, else whether it saved.
+    async fn save_to_data(&self, id: &str, ad: &NewAd, now: u64) -> Option<Result<(), StoreError>> {
+        let data = self.data.as_ref()?;
+        let request = proto::SaveAdRequest {
+            owner: id.to_owned(),
+            details: Some(proto::AdDetails {
+                applicant_sealed: self.sealer.seal(&ad.user.to_string(), id),
+                trainer_id: ad.trainer,
+                trainer_name: ad.trainer_name.clone(),
+                current_club: ad.current_club.clone().filter(|c| !c.is_empty()),
+                pace: ad.pace,
+                fans: ad.fans_this_month,
+                dress: ad.leader_chara_dress_id,
+                rank_min: u32::from(ad.rank_min),
+                rank_max: u32::from(ad.rank_max),
+                discord: ad.discord.as_str().to_owned(),
+                language: ad.language.as_str().to_owned(),
+            }),
+            now_s: now,
+            visible_until_s: now + VISIBLE_FOR.as_secs(),
+            keep_until_s: now + STORED_FOR.as_secs(),
+        };
+        match answer("save_ad", data.client().save_ad(request)).await {
+            Ok(_) => Some(Ok(())),
+            Err(Unanswered::NotKept) => None,
+            Err(Unanswered::Failed(error)) => Some(Err(error)),
+        }
+    }
+
     /// The trainer's ad, on the board or not, or `None` once it has been deleted or has expired.
     pub async fn get(&self, user: u64) -> Result<Option<Ad>, StoreError> {
         let id = applicant_hash(&self.secret, user);
+        from_data!(
+            self,
+            get_ad(proto::OwnerRequest { owner: id.clone() }),
+            |reply| reply.ad.and_then(|found| from_data_ad(&self.sealer, found))
+        );
         let fields: HashMap<String, String> = self
             .run(
                 redis::cmd("HGETALL")
@@ -341,6 +390,18 @@ impl AdStore {
     /// The ads on the board, most recently renewed first.
     pub async fn board(&self) -> Result<Vec<Ad>, StoreError> {
         let now = unix_now();
+        from_data!(
+            self,
+            ad_board(proto::AdBoardRequest {
+                now_s: now,
+                max: MAX_ON_BOARD as u32,
+            }),
+            |reply| reply
+                .ads
+                .into_iter()
+                .filter_map(|found| from_data_ad(&self.sealer, found))
+                .collect()
+        );
         let ids: Vec<String> = self
             .run(
                 redis::cmd("ZREVRANGEBYSCORE")
@@ -398,6 +459,21 @@ impl AdStore {
 
     /// Notes that `club` invited the trainer whose ad has this ID.
     pub async fn invite(&self, id: &str, club: u64) -> Result<Invited, StoreError> {
+        from_data!(
+            self,
+            invite_to_ad(proto::InviteToAdRequest {
+                owner: id.to_owned(),
+                circle_id: club,
+                now_s: unix_now(),
+                max_invites: MAX_INVITES as u32,
+            }),
+            |reply| match proto::Invited::try_from(reply.invited) {
+                Ok(proto::Invited::Sent) => Invited::Sent,
+                Ok(proto::Invited::Full) => Invited::Full,
+                Ok(proto::Invited::Already) => Invited::Already,
+                _ => Invited::Gone,
+            }
+        );
         let script = Script::new(INVITE);
         let mut call = script.key(ad_key(id));
         call.arg(club).arg(unix_now()).arg(MAX_INVITES);
@@ -413,6 +489,14 @@ impl AdStore {
     /// Removes `club`'s invite from the trainer's ad. Returns whether there was one.
     pub async fn dismiss(&self, user: u64, club: u64) -> Result<bool, StoreError> {
         let id = applicant_hash(&self.secret, user);
+        from_data!(
+            self,
+            dismiss_invite(proto::DismissInviteRequest {
+                owner: id.clone(),
+                circle_id: club,
+            }),
+            |reply| reply.done
+        );
         let removed: i64 = self
             .run(
                 redis::cmd("HDEL")
@@ -427,6 +511,11 @@ impl AdStore {
     /// Deletes the trainer's ad and its invites. Returns whether there was one.
     pub async fn delete(&self, user: u64) -> Result<bool, StoreError> {
         let id = applicant_hash(&self.secret, user);
+        from_data!(
+            self,
+            delete_ad(proto::OwnerRequest { owner: id.clone() }),
+            |reply| reply.done
+        );
         let mut pipeline = redis::pipe();
         pipeline
             .cmd("DEL")
@@ -456,6 +545,48 @@ fn unix_now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+// An ad from the data service, or `None` if it can't be read, as `parse` does.
+fn from_data_ad(sealer: &Sealer, found: proto::Ad) -> Option<Ad> {
+    let details = found.details?;
+    let rank = |value: u32| u8::try_from(value).ok().filter(|v| RANKS.contains(v));
+    let (rank_min, rank_max) = (rank(details.rank_min)?, rank(details.rank_max)?);
+    if rank_min > rank_max {
+        return None;
+    }
+    let mut invites: Vec<Invite> = found
+        .invites
+        .into_iter()
+        .map(|invite| Invite {
+            club: invite.circle_id,
+            sent_at: invite.sent_s,
+        })
+        .collect();
+    invites.sort_by(|a, b| b.sent_at.cmp(&a.sent_at).then(a.club.cmp(&b.club)));
+    let text = |value: String| Some(value).filter(|v| !v.is_empty());
+    Some(Ad {
+        details: NewAd {
+            user: sealer
+                .open(&details.applicant_sealed, &found.owner)?
+                .parse()
+                .ok()?,
+            trainer: details.trainer_id,
+            trainer_name: text(details.trainer_name)?,
+            current_club: details.current_club.and_then(text),
+            pace: details.pace,
+            fans_this_month: details.fans,
+            leader_chara_dress_id: details.dress,
+            rank_min,
+            rank_max,
+            discord: DiscordWish::parse(&details.discord)?,
+            language: Language::parse(&details.language)?,
+        },
+        id: found.owner,
+        created_at: found.created_s,
+        visible_until: found.visible_until_s,
+        invites,
+    })
 }
 
 fn ad_key(id: &str) -> String {

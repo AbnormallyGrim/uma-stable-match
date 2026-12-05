@@ -9,8 +9,8 @@ use redis::aio::ConnectionManager;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use uma_stable_match_discord::{
-    AdStore, ApplicationStore, Applying, ClubStore, Discord, KeySecret as DiscordKeySecret, OptIn,
-    SessionStore, TrainerLinks, TrainerStore,
+    AdStore, ApplicationStore, Applying, ClubStore, Discord, DiscordData,
+    KeySecret as DiscordKeySecret, OptIn, SessionStore, TrainerLinks, TrainerStore,
 };
 
 use crate::app::{app_with_routes, AppState};
@@ -212,8 +212,24 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
                 .as_ref()
                 .and_then(|secret| DiscordKeySecret::parse(secret.expose()))
                 .expect("Discord settings need REDIS_KEY_SECRET");
+            // With `TABLES` having `discord`, the bot's data is kept in the data service, and Redis
+            // for the calls it refuses.
+            let data = match (&config.data_service, config.discord_tables) {
+                (Some(data), true) => {
+                    tracing::info!("keeping the Discord bot's data in the data service");
+                    Some(
+                        DiscordData::connect_lazy(data.url.as_str(), data.token.expose())
+                            .map_err(|_| RunError::DiscordStore("invalid data service".into()))?,
+                    )
+                }
+                _ => None,
+            };
+            let with_data = |store: TrainerStore| match &data {
+                Some(data) => store.with_data(data.clone()),
+                None => store,
+            };
             let trainers = TrainerLinks::new(
-                TrainerStore::new(conn.clone(), secret.clone()),
+                with_data(TrainerStore::new(conn.clone(), secret.clone())),
                 trainer_lookup(profile_source),
             );
             // Checks for profile keys keep going in the background, and pick up after a restart.
@@ -228,13 +244,24 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
                 }
                 None => ClubStore::new(conn.clone(), &secret),
             };
+            let store = match &data {
+                Some(data) => store.with_data(data.clone()),
+                None => store,
+            };
             // Sign-out and account deletion end sessions early.
-            let sessions = SessionStore::new(conn.clone(), secret.clone());
+            let mut sessions = SessionStore::new(conn.clone(), secret.clone());
+            let mut applications = ApplicationStore::new(conn.clone(), secret.clone());
+            let mut ads = AdStore::new(conn, secret);
+            if let Some(data) = &data {
+                sessions = sessions.with_data(data.clone());
+                applications = applications.with_data(data.clone());
+                ads = ads.with_data(data.clone());
+            }
             let applying = Applying::new(
-                ApplicationStore::new(conn.clone(), secret.clone()),
+                applications,
                 applicant_lookup(applicant_source, applicant_paces),
             )
-            .with_ads(AdStore::new(conn, secret));
+            .with_ads(ads);
             let discord = Discord::new(discord.clone())
                 .map_err(RunError::Discord)?
                 .with_opt_in(OptIn::new(store.clone(), club_lookup(club_source)))

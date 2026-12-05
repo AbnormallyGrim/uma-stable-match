@@ -1,6 +1,6 @@
 # uma-stable-match-discord
 
-The Discord side of club applications: a REST client that calls Discord as the bot, the endpoint Discord sends interactions to, such as button clicks, Sign in with Discord, and the club-to-server links kept in Redis. The server mounts it when Discord is configured; see [Discord](../server/README.md#discord-applications) in the server README.
+The Discord side of club applications: a REST client that calls Discord as the bot, the endpoint Discord sends interactions to, such as button clicks, Sign in with Discord, and the club-to-server links kept in Redis, or in the [data service](#the-data-service). The server mounts it when Discord is configured; see [Discord](../server/README.md#discord-applications) in the server README.
 
 Everything the bot does is a REST call, and everything Discord tells it arrives as a signed HTTP request. The one exception is the [gateway connection](#gateway), which only makes the bot show as online.
 

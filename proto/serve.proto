@@ -1,5 +1,4 @@
-// The contract between the web app and the private data service. It names calls and fields,
-// never tables or SQL. Add fields and calls; never remove, renumber or reuse them.
+// The contract between the web app and the data service. It names calls and fields only. Add fields and calls; never remove, renumber or reuse them.
 syntax = "proto3";
 package serve.v1;
 
@@ -20,9 +19,8 @@ service Serve {
   // A running total, as for AddCount.
   rpc GetCount(GetCountRequest) returns (CountResponse);
 
-  // The calls below answer once the service keeps the site's club data in its own tables
-  // (`TABLES=clubs`), and are UNAVAILABLE until then. From then on, GetClubs, PutClubs and
-  // DeleteClubs use those tables too, and are never UNAVAILABLE for being behind.
+  // The calls below answer when the service keeps the site's club data (`TABLES=clubs`),
+  // and are UNAVAILABLE otherwise.
 
   // Clubs' exact median paces in a game month. With no IDs, every one the service keeps.
   rpc GetMedians(GetNumbersRequest) returns (NumbersResponse);

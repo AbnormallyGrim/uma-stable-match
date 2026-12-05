@@ -23,6 +23,7 @@ use sha2::Sha256;
 use tokio::time::timeout;
 
 use crate::config::KeySecret;
+use crate::data::{from_data, proto, DiscordData};
 use crate::store::StoreError;
 
 const TRAINER_PREFIX: &str = "discord:trainer:";
@@ -292,6 +293,7 @@ pub struct TrainerStore {
     conn: ConnectionManager,
     secret: KeySecret,
     checks: std::sync::Arc<str>,
+    data: Option<DiscordData>,
 }
 
 impl std::fmt::Debug for TrainerStore {
@@ -307,7 +309,14 @@ impl TrainerStore {
             conn,
             secret,
             checks: CHECKS.into(),
+            data: None,
         }
+    }
+
+    /// The same store, kept in the data service once it has the bot's data.
+    pub fn with_data(mut self, data: DiscordData) -> Self {
+        self.data = Some(data);
+        self
     }
 
     /// The same store with its queue of running checks under another Redis key, so that apps
@@ -330,6 +339,19 @@ impl TrainerStore {
         key: &str,
     ) -> Result<Option<Pending>, StoreError> {
         let hash = self.hash(user);
+        from_data!(
+            self,
+            start_verification(proto::StartVerificationRequest {
+                owner: hash.clone(),
+                trainer_id: trainer,
+                key: key.to_owned(),
+                lifetime_s: KEY_LIFETIME.as_secs(),
+            }),
+            |reply| reply.key.map(|key| Pending {
+                key,
+                expires_in: reply.expires_in_s,
+            })
+        );
         let script = Script::new(START);
         let mut invocation = script.key(pending_key(&hash, trainer));
         invocation
@@ -355,6 +377,14 @@ impl TrainerStore {
         hash: &str,
         trainer: u64,
     ) -> Result<Option<String>, StoreError> {
+        from_data!(
+            self,
+            pending_key(proto::OwnerTrainerRequest {
+                owner: hash.to_owned(),
+                trainer_id: trainer,
+            }),
+            |reply| reply.key
+        );
         self.run(
             redis::cmd("GET")
                 .arg(pending_key(hash, trainer))
@@ -366,6 +396,24 @@ impl TrainerStore {
     /// Every key `user` has pending, longest-lasting (newest) first, with any recent check.
     pub async fn pending_links(&self, user: u64) -> Result<Vec<PendingLink>, StoreError> {
         let hash = self.hash(user);
+        from_data!(
+            self,
+            pending_links(proto::OwnerRequest {
+                owner: hash.clone(),
+            }),
+            |reply| reply
+                .links
+                .into_iter()
+                .map(|link| PendingLink {
+                    trainer: link.trainer_id,
+                    pending: Pending {
+                        key: link.key,
+                        expires_in: link.expires_in_s,
+                    },
+                    check: link.check.and_then(from_data_check),
+                })
+                .collect()
+        );
         let members: Vec<String> = self
             .run(
                 redis::cmd("SMEMBERS")
@@ -410,6 +458,14 @@ impl TrainerStore {
     /// Forgets the key `user` has pending for `trainer`, stopping any check for it.
     pub async fn discard(&self, user: u64, trainer: u64) -> Result<(), StoreError> {
         let hash = self.hash(user);
+        from_data!(
+            self,
+            discard_verification(proto::OwnerTrainerRequest {
+                owner: hash.clone(),
+                trainer_id: trainer,
+            }),
+            |_reply| ()
+        );
         let due = DueCheck {
             hash: hash.clone(),
             trainer,
@@ -444,6 +500,20 @@ impl TrainerStore {
         trainer: u64,
         name: &str,
     ) -> Result<LinkOutcome, StoreError> {
+        from_data!(
+            self,
+            link_trainer(proto::LinkTrainerRequest {
+                owner: hash.to_owned(),
+                trainer_id: trainer,
+                name: name.to_owned(),
+                max_linked: MAX_LINKED_TRAINERS as u64,
+            }),
+            |reply| if reply.done {
+                LinkOutcome::Linked
+            } else {
+                LinkOutcome::TooMany
+            }
+        );
         let script = Script::new(LINK);
         let mut invocation = script.key(format!("{TRAINER_PREFIX}{trainer}"));
         invocation
@@ -472,6 +542,14 @@ impl TrainerStore {
     /// Unlinks `trainer` from `user`. Returns whether `user` owned it.
     pub async fn unlink(&self, user: u64, trainer: u64) -> Result<bool, StoreError> {
         let hash = self.hash(user);
+        from_data!(
+            self,
+            unlink_trainer(proto::OwnerTrainerRequest {
+                owner: hash.clone(),
+                trainer_id: trainer,
+            }),
+            |reply| reply.done
+        );
         let script = Script::new(UNLINK);
         let mut invocation = script.key(format!("{TRAINER_PREFIX}{trainer}"));
         invocation
@@ -497,6 +575,20 @@ impl TrainerStore {
     /// The trainer IDs `user` owns with their names, lowest ID first.
     pub async fn linked_trainers(&self, user: u64) -> Result<Vec<LinkedTrainer>, StoreError> {
         let hash = self.hash(user);
+        from_data!(
+            self,
+            linked_trainers(proto::OwnerRequest {
+                owner: hash.clone(),
+            }),
+            |reply| reply
+                .trainers
+                .into_iter()
+                .map(|linked| LinkedTrainer {
+                    trainer: linked.trainer_id,
+                    name: linked.name,
+                })
+                .collect()
+        );
         let members: Vec<String> = self
             .run(
                 redis::cmd("SMEMBERS")
@@ -528,6 +620,13 @@ impl TrainerStore {
     /// taken markers and checks) and attempt counts.
     pub async fn forget(&self, user: u64) -> Result<(), StoreError> {
         let hash = self.hash(user);
+        from_data!(
+            self,
+            forget_owner(proto::OwnerRequest {
+                owner: hash.clone(),
+            }),
+            |_reply| ()
+        );
         let script = Script::new(FORGET);
         let mut invocation = script.key(format!("{APPLICANT_PREFIX}{hash}"));
         for action in [Action::Start, Action::Check] {
@@ -573,6 +672,14 @@ impl TrainerStore {
         user: u64,
         trainer: u64,
     ) -> Result<Option<CheckState>, StoreError> {
+        from_data!(
+            self,
+            get_check(proto::OwnerTrainerRequest {
+                owner: self.hash(user),
+                trainer_id: trainer,
+            }),
+            |reply| reply.check.and_then(from_data_check)
+        );
         let (state, until): (Option<String>, Option<u64>) = self
             .run(
                 redis::cmd("HMGET")
@@ -599,6 +706,17 @@ impl TrainerStore {
             hash: hash.clone(),
             trainer,
         };
+        from_data!(
+            self,
+            begin_check(proto::BeginCheckRequest {
+                owner: hash.clone(),
+                trainer_id: trainer,
+                until_s: until,
+                next_s: next,
+                keep_s: until.saturating_sub(next) + 60 + OUTCOME_LIFETIME,
+            }),
+            |reply| reply.done
+        );
         let script = Script::new(BEGIN_CHECK);
         let mut invocation = script.key(check_key(&hash, trainer));
         invocation.key(&*self.checks);
@@ -619,6 +737,22 @@ impl TrainerStore {
         now: u64,
         lease: u64,
     ) -> Result<Vec<DueCheck>, StoreError> {
+        from_data!(
+            self,
+            claim_checks(proto::ClaimChecksRequest {
+                now_s: now,
+                hold_until_s: now + lease,
+                max: CLAIM_BATCH as u32,
+            }),
+            |reply| reply
+                .checks
+                .into_iter()
+                .map(|due| DueCheck {
+                    hash: due.owner,
+                    trainer: due.trainer_id,
+                })
+                .collect()
+        );
         let script = Script::new(CLAIM);
         let mut invocation = script.key(&*self.checks);
         invocation.arg(now).arg(now + lease).arg(CLAIM_BATCH);
@@ -630,6 +764,17 @@ impl TrainerStore {
 
     /// When the check for `due` ends, if it's still running.
     pub(crate) async fn running_until(&self, due: &DueCheck) -> Result<Option<u64>, StoreError> {
+        from_data!(
+            self,
+            get_check(proto::OwnerTrainerRequest {
+                owner: due.hash.clone(),
+                trainer_id: due.trainer,
+            }),
+            |reply| match reply.check.and_then(from_data_check) {
+                Some(CheckState::Checking { until }) => Some(until),
+                _ => None,
+            }
+        );
         let (state, until): (Option<String>, Option<u64>) = self
             .run(
                 redis::cmd("HMGET")
@@ -647,6 +792,15 @@ impl TrainerStore {
 
     /// Looks at `due` again at `next`.
     pub(crate) async fn retry_at(&self, due: &DueCheck, next: u64) -> Result<(), StoreError> {
+        from_data!(
+            self,
+            retry_check(proto::RetryCheckRequest {
+                owner: due.hash.clone(),
+                trainer_id: due.trainer,
+                next_s: next,
+            }),
+            |_reply| ()
+        );
         self.run(
             redis::cmd("ZADD")
                 .arg(&*self.checks)
@@ -664,6 +818,16 @@ impl TrainerStore {
         due: &DueCheck,
         outcome: Option<CheckState>,
     ) -> Result<(), StoreError> {
+        from_data!(
+            self,
+            finish_check(proto::FinishCheckRequest {
+                owner: due.hash.clone(),
+                trainer_id: due.trainer,
+                outcome: outcome.as_ref().map(|state| data_check_state(state).into()),
+                keep_s: OUTCOME_LIFETIME,
+            }),
+            |_reply| ()
+        );
         let key = check_key(&due.hash, due.trainer);
         let mut pipe = redis::pipe();
         pipe.atomic()
@@ -692,6 +856,16 @@ impl TrainerStore {
     /// once the user has tried too often this hour.
     pub async fn hit(&self, user: u64, action: Action) -> Result<Option<u64>, StoreError> {
         let hash = self.hash(user);
+        from_data!(
+            self,
+            hit(proto::HitRequest {
+                owner: hash.clone(),
+                action: action.label().to_owned(),
+                window_s: WINDOW,
+            }),
+            |reply| (i64::try_from(reply.count).unwrap_or(i64::MAX) > action.per_hour())
+                .then(|| reply.resets_in_s.max(1))
+        );
         let script = Script::new(HIT);
         let mut invocation = script.key(hits_key(action, &hash));
         invocation.arg(WINDOW);
@@ -709,6 +883,25 @@ impl TrainerStore {
             .await
             .map_err(|_| StoreError::TimedOut)?
             .map_err(StoreError::from)
+    }
+}
+
+fn data_check_state(state: &CheckState) -> proto::CheckState {
+    match state {
+        CheckState::Checking { .. } => proto::CheckState::Checking,
+        CheckState::Missing => proto::CheckState::Missing,
+        CheckState::NotFound => proto::CheckState::NotFound,
+        CheckState::TooMany => proto::CheckState::TooMany,
+    }
+}
+
+fn from_data_check(check: proto::Check) -> Option<CheckState> {
+    match proto::CheckState::try_from(check.state).ok()? {
+        proto::CheckState::Checking => check.until_s.map(|until| CheckState::Checking { until }),
+        proto::CheckState::Missing => Some(CheckState::Missing),
+        proto::CheckState::NotFound => Some(CheckState::NotFound),
+        proto::CheckState::TooMany => Some(CheckState::TooMany),
+        proto::CheckState::Unspecified => None,
     }
 }
 

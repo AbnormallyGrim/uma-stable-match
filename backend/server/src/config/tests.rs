@@ -977,8 +977,11 @@ fn club_tables_need_the_data_service() {
             .unwrap()
             .club_tables
     );
+    let both = with_service("clubs,discord").unwrap();
+    assert!(both.club_tables && both.discord_tables);
+    assert!(!with_service("clubs").unwrap().discord_tables);
     assert!(matches!(
-        with_service("clubs,discord").unwrap_err(),
+        with_service("clubs,scans").unwrap_err(),
         ConfigError::InvalidTables(_)
     ));
     let error = Config::from_lookup(lookup(&[
