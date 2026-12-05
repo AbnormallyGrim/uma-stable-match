@@ -19,13 +19,32 @@ enum Mode {
     Answer,
     Unavailable,
     Slow,
+    // Answers reads, refuses writes, as a service from before writes would.
+    ReadOnly,
 }
+
+// A write the pretend service took: the call, the month and the club IDs.
+type Write = (&'static str, Option<(i32, u32)>, Vec<u64>);
 
 #[derive(Clone)]
 struct Pretend {
     clubs: HashMap<u64, proto::ClubDetails>,
     mode: Mode,
     calls: Arc<AtomicUsize>,
+    writes: Arc<std::sync::Mutex<Vec<Write>>>,
+}
+
+impl Pretend {
+    fn take(&self, write: Write) -> Result<(), Status> {
+        match self.mode {
+            Mode::ReadOnly => Err(Status::unimplemented("unimplemented")),
+            Mode::Unavailable => Err(Status::unavailable("unavailable")),
+            Mode::Answer | Mode::Slow => {
+                self.writes.lock().unwrap().push(write);
+                Ok(())
+            }
+        }
+    }
 }
 
 #[tonic::async_trait]
@@ -40,7 +59,7 @@ impl Serve for Pretend {
         match self.mode {
             Mode::Unavailable => return Err(Status::unavailable("unavailable")),
             Mode::Slow => tokio::time::sleep(Duration::from_secs(2)).await,
-            Mode::Answer => {}
+            Mode::Answer | Mode::ReadOnly => {}
         }
         let clubs = request
             .into_inner()
@@ -49,6 +68,34 @@ impl Serve for Pretend {
             .filter_map(|id| self.clubs.get(id).cloned())
             .collect();
         Ok(Response::new(proto::GetClubsResponse { clubs }))
+    }
+
+    async fn put_clubs(
+        &self,
+        request: Request<proto::PutClubsRequest>,
+    ) -> Result<tonic::Response<proto::PutClubsResponse>, Status> {
+        let request = request.into_inner();
+        let ids = request
+            .clubs
+            .iter()
+            .filter_map(|c| c.club.as_ref().map(|c| c.circle_id))
+            .collect();
+        self.take(("put", request.period.map(|p| (p.year, p.month)), ids))?;
+        Ok(Response::new(proto::PutClubsResponse {}))
+    }
+
+    async fn delete_clubs(
+        &self,
+        request: Request<proto::DeleteClubsRequest>,
+    ) -> Result<tonic::Response<proto::DeleteClubsResponse>, Status> {
+        let request = request.into_inner();
+        let write = (
+            "delete",
+            request.period.map(|p| (p.year, p.month)),
+            request.circle_ids,
+        );
+        self.take(write)?;
+        Ok(Response::new(proto::DeleteClubsResponse {}))
     }
 }
 
@@ -84,8 +131,23 @@ fn proto_club(circle_id: u64, name: &str) -> proto::ClubDetails {
 
 // Starts a pretend data service with `clubs`, returning a client for it and its call count.
 async fn pretend(clubs: &[(u64, &str)], mode: Mode) -> (DataService, Arc<AtomicUsize>) {
+    let (data, calls, _) = pretend_writes(clubs, mode).await;
+    (data, calls)
+}
+
+// As `pretend`, also returning the writes it takes.
+async fn pretend_writes(
+    clubs: &[(u64, &str)],
+    mode: Mode,
+) -> (
+    DataService,
+    Arc<AtomicUsize>,
+    Arc<std::sync::Mutex<Vec<Write>>>,
+) {
     let calls = Arc::new(AtomicUsize::new(0));
+    let writes = Arc::default();
     let service = Pretend {
+        writes: Arc::clone(&writes),
         clubs: clubs
             .iter()
             .map(|&(id, name)| (id, proto_club(id, name)))
@@ -100,7 +162,7 @@ async fn pretend(clubs: &[(u64, &str)], mode: Mode) -> (DataService, Arc<AtomicU
             .add_service(ServeServer::new(service))
             .serve_with_incoming(TcpIncoming::from(listener)),
     );
-    (client(&format!("http://{addr}")), calls)
+    (client(&format!("http://{addr}")), calls, writes)
 }
 
 fn client(url: &str) -> DataService {
@@ -281,4 +343,63 @@ async fn batches_read_the_rest_from_redis() {
     let names: Vec<_> = clubs.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["From the data service", "From Redis"]);
     shared.delete(&club_key(in_redis, None)).await;
+}
+
+#[test]
+fn clubs_convert_there_and_back_whole() {
+    let stored = stored_club(proto_club(900_000_103, "Round trip")).unwrap();
+    let back = stored_club(club_details(stored.clone())).unwrap();
+    assert_eq!(
+        serde_json::to_value(&back).unwrap(),
+        serde_json::to_value(&stored).unwrap()
+    );
+}
+
+#[test]
+fn a_club_expires_a_day_after_its_due() {
+    let mut stored = stored_club(proto_club(900_000_104, "Due")).unwrap();
+    stored.due_ms = Some(1_000);
+    assert_eq!(stored.expires_ms(), Some(1_000 + 24 * 60 * 60 * 1000));
+    stored.due_ms = None;
+    assert_eq!(stored.expires_ms(), None);
+}
+
+#[tokio::test]
+async fn a_club_fetched_from_umamoe_is_sent_to_the_data_service() {
+    let (data, _, writes) = pretend_writes(&[], Mode::Answer).await;
+    let (_umamoe, source) = umamoe(1).await;
+    let details = details(&source, SharedCache::none()).with_data_service(data);
+    let club = details
+        .get(900_000_999, Priority::Interactive)
+        .await
+        .unwrap();
+    assert_eq!(club.name, "From uma.moe");
+    assert_eq!(
+        *writes.lock().unwrap(),
+        vec![("put", None, vec![900_000_999])]
+    );
+}
+
+#[tokio::test]
+async fn a_forgotten_club_is_dropped_from_the_data_service() {
+    let (data, _, writes) = pretend_writes(&[], Mode::Answer).await;
+    let (_umamoe, source) = umamoe(0).await;
+    let details = details(&source, SharedCache::none()).with_data_service(data);
+    details.forget(900_000_105).await;
+    assert_eq!(
+        *writes.lock().unwrap(),
+        vec![("delete", None, vec![900_000_105])]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_write_leaves_reads_alone() {
+    let (data, calls, writes) =
+        pretend_writes(&[(900_000_106, "Still read")], Mode::ReadOnly).await;
+    let stored = stored_club(proto_club(900_000_107, "Refused")).unwrap();
+    data.put_clubs(None, &[stored]).await;
+    assert!(writes.lock().unwrap().is_empty());
+    let found = data.clubs(&[900_000_106], None).await.unwrap();
+    assert_eq!(found[&900_000_106].club.name, "Still read");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

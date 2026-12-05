@@ -45,7 +45,7 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 | `SITE_DIR` | none | Required with `SITE_HOST`: the website's files, with an `index.html` |
 | `REDIS_URL` | none | A `redis://` or `rediss://` URL of the Redis that holds the published scans and stored clubs. Unset, there are no clubs to serve. See [Shared cache](#shared-cache) |
 | `REDIS_KEY_SECRET` | none | Required with `REDIS_URL`: at least 32 characters, the same on every instance. Keys the hash that replaces trainer IDs in Redis |
-| `DATA_SERVICE_URL` | none | An `http://` or `https://` URL of the private data service, asked for clubs before Redis. Set with `DATA_SERVICE_TOKEN`. Unset, clubs come from Redis only. See [Data service](#data-service) |
+| `DATA_SERVICE_URL` | none | An `http://` or `https://` URL of the private data service, asked for clubs before Redis and sent every club written to Redis. Set with `DATA_SERVICE_TOKEN`. Unset, clubs come from Redis only. See [Data service](#data-service) |
 | `DATA_SERVICE_TOKEN` | none | Required with `DATA_SERVICE_URL`: at least 32 characters, the token the data service checks |
 | `TURNSTILE_SITE_KEY` | none | Cloudflare Turnstile's public site key, which the web app uses to show the challenge. Set it with the next two to turn on the [human check](#human-check). Unset, the check is off |
 | `TURNSTILE_SECRET_KEY` | none | Required with `TURNSTILE_SITE_KEY`: Turnstile's secret key |
@@ -259,6 +259,8 @@ With `DATA_SERVICE_URL` and `DATA_SERVICE_TOKEN` set, `ClubDetails` asks the pri
 | It has the club | Served from it, the same as a club read from Redis |
 | It doesn't have the club | Read from Redis, then fetched as before |
 | It fails, times out (500 ms) or says `UNAVAILABLE` | Read from Redis, and Redis alone is used for the next 30 seconds. One warning is logged, and one message when it's back |
+
+Every club the server writes to Redis, a club it fetched from uma.moe itself, goes to the data service too (`PutClubs`), and every club it drops from Redis (`forget`) is dropped there (`DeleteClubs`). The data service keeps a club a day past its next refresh, as Redis does (`StoredClub::expires_ms`). These writes are best effort: a failure is logged and counted in `data_service_writes_total`, and doesn't stop reads, since Redis has the club.
 
 A batch (`load_shared`) takes what the data service has and reads the rest from Redis in one `MGET`. The data service is `UNAVAILABLE` until its data is current, so a new one changes nothing until it's ready. It starts lazily: an address that doesn't answer is never a start-up error. With [metrics](#metrics) on, `data_service_up`, `data_service_requests_total` and `data_service_errors_total` show how it's doing, and `club_detail_lookups_total{source="data_service"}` counts the clubs it served.
 
@@ -795,6 +797,7 @@ Keep the address private: `127.0.0.1:<port>` on its own. With Docker Compose, se
 | `data_service_up` | gauge | | `1` while the data service answers, `0` after a failure. Absent without it |
 | `data_service_requests_total` | counter | `outcome`: `ok`, `error` or `skipped` | Calls to the data service; `skipped` means it failed recently, so Redis was read straight away |
 | `data_service_errors_total` | counter | `reason` | Failed calls: the gRPC code, or `timed out` |
+| `data_service_writes_total` | counter | `call`: `put` or `delete`; `outcome`: `ok`, `error` or `skipped` | Clubs written to the data service alongside Redis; `skipped` means reads were skipping it too |
 | `redis_up` | gauge | | `1` while Redis answers, `0` after a failure. Absent without Redis |
 | `redis_errors_total` | counter | `reason` | Failed or timed-out Redis operations, by the kind of failure |
 | `redis_op_duration_seconds` | histogram | `op`: `get`, `mget`, `set`, `del`, `script`, `hgetall`, `incr` or `info` | Time per Redis operation, failures included |

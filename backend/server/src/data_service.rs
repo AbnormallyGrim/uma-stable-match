@@ -1,4 +1,5 @@
-//! Optional client for the private data service, asked for clubs before Redis.
+//! Optional client for the private data service, asked for clubs before Redis, and sent every
+//! club the site writes to Redis.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -152,7 +153,7 @@ impl DataService {
         for chunk in ids.chunks(MAX_CLUBS_PER_CALL) {
             let request = proto::GetClubsRequest {
                 circle_ids: chunk.to_vec(),
-                period: period.map(|(year, month)| proto::Period { year, month }),
+                period: proto_period(period),
             };
             let mut client = self.client.clone();
             let reply = tokio::time::timeout(self.timeout, client.get_clubs(request)).await;
@@ -177,6 +178,60 @@ impl DataService {
         Some(found)
     }
 
+    /// Stores `clubs` for `period`, alongside Redis. Best effort: a failure is logged and
+    /// counted, and doesn't stop reads, since Redis has the clubs. Skipped while reads are.
+    pub(crate) async fn put_clubs(&self, period: Option<Period>, clubs: &[StoredClub]) {
+        for chunk in clubs.chunks(MAX_CLUBS_PER_CALL) {
+            let request = proto::PutClubsRequest {
+                period: proto_period(period),
+                clubs: chunk.iter().cloned().map(club_details).collect(),
+            };
+            let mut client = self.client.clone();
+            self.write(
+                "put",
+                async move { client.put_clubs(request).await.map(drop) },
+            )
+            .await;
+        }
+    }
+
+    /// Drops `ids` for `period`, alongside Redis. Best effort, like [`Self::put_clubs`].
+    pub(crate) async fn delete_clubs(&self, period: Option<Period>, ids: &[u64]) {
+        for chunk in ids.chunks(MAX_CLUBS_PER_CALL) {
+            let request = proto::DeleteClubsRequest {
+                period: proto_period(period),
+                circle_ids: chunk.to_vec(),
+            };
+            let mut client = self.client.clone();
+            self.write("delete", async move {
+                client.delete_clubs(request).await.map(drop)
+            })
+            .await;
+        }
+    }
+
+    async fn write(
+        &self,
+        call: &'static str,
+        sent: impl std::future::Future<Output = Result<(), Status>>,
+    ) {
+        if utc_now().timestamp_millis() < self.skip_until.load(Ordering::Relaxed) {
+            count_write(call, "skipped");
+            return;
+        }
+        let reason = match tokio::time::timeout(self.timeout, sent).await {
+            Ok(Ok(())) => return count_write(call, "ok"),
+            Ok(Err(status)) => format!("{:?}", status.code()),
+            Err(_) => "timed out".to_owned(),
+        };
+        count_write(call, "error");
+        tracing::warn!(
+            call,
+            reason,
+            "writing clubs to the data service failed; Redis has them"
+        );
+    }
+
     fn failed<T>(&self, reason: &str) -> Option<T> {
         count("error");
         metrics::counter!("data_service_errors_total", "reason" => reason.to_owned()).increment(1);
@@ -195,6 +250,54 @@ impl DataService {
 
 fn count(outcome: &'static str) {
     metrics::counter!("data_service_requests_total", "outcome" => outcome).increment(1);
+}
+
+fn count_write(call: &'static str, outcome: &'static str) {
+    metrics::counter!("data_service_writes_total", "call" => call, "outcome" => outcome)
+        .increment(1);
+}
+
+fn proto_period(period: Option<Period>) -> Option<proto::Period> {
+    period.map(|(year, month)| proto::Period { year, month })
+}
+
+// A stored club in its gRPC form, the reverse of `stored_club`.
+fn club_details(stored: StoredClub) -> proto::ClubDetails {
+    let club = stored.club;
+    let join_style = match club.join_style {
+        Some(JoinStyle::Open) => proto::JoinStyle::Open,
+        Some(JoinStyle::Approval) => proto::JoinStyle::Approval,
+        Some(JoinStyle::Closed) => proto::JoinStyle::Closed,
+        // A style added later goes as unknown until the proto has it.
+        _ => proto::JoinStyle::Unspecified,
+    };
+    proto::ClubDetails {
+        club: Some(proto::Club {
+            circle_id: club.circle_id,
+            name: club.name,
+            member_count: club.member_count,
+            monthly_rank: club.monthly_rank,
+            last_month_rank: club.last_month_rank,
+            join_style: join_style.into(),
+            policy: club.policy,
+            club_rank: club.club_rank.map(u32::from),
+            comment: club.comment,
+            members: club
+                .members
+                .into_iter()
+                .map(|member| proto::Member {
+                    viewer_id: member.viewer_id,
+                    year: member.year,
+                    month: member.month,
+                    daily_fans: member.daily_fans,
+                    prior: member.prior,
+                    name: member.name,
+                })
+                .collect(),
+        }),
+        last_updated: stored.last_updated,
+        due_ms: stored.due_ms,
+    }
 }
 
 // A club from its gRPC form. One without its club part is left out.
