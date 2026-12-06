@@ -10,6 +10,7 @@
 
   import { fetchClub, type ClubDetails } from './api';
   import { applyFeatures } from './features';
+  import ClubComment from './ClubComment.svelte';
   import ClubTags from './ClubTags.svelte';
   import { formatGap, formatPace, formatPlace, formatUpdated, monthLabel } from './format';
   import { HumanCheck } from './human';
@@ -168,7 +169,7 @@
         {/if}
       </dl>
       {#if club.comment}
-        <p class="comment">{club.comment}</p>
+        <p class="comment"><ClubComment text={club.comment} /></p>
       {/if}
     </header>
 

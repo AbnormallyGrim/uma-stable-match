@@ -28,6 +28,18 @@ describe('ClubCard', () => {
     expect(screen.getByText('Made-up description')).toBeInTheDocument();
   });
 
+  it('links Discord invites in the description as clean addresses', () => {
+    render(ClubCard, {
+      club: club({ comment: 'Chill club. Join discord．gg／madeup!' }),
+      position: 1,
+    });
+    const link = screen.getByRole('link', { name: 'discord.gg/madeup' });
+    expect(link).toHaveAttribute('href', 'https://discord.gg/madeup');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link.parentElement).toHaveTextContent('Chill club. Join discord.gg/madeup!');
+  });
+
   it('shows how you compare, without fit', () => {
     render(ClubCard, { club: club(), position: 1 });
     expect(screen.getByText('9 of 26')).toBeInTheDocument();
