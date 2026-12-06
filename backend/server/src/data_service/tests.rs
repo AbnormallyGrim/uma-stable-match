@@ -10,7 +10,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::proto::serve_server::{Serve, ServeServer};
 use super::*;
 use crate::details::{ClubDetails, DetailConfig, SharedPool};
-use crate::shared::{club_key, KeySecret, RedisUrl, SharedCache};
+use crate::scanner::ScanConfig;
+use crate::shared::{club_key, KeySecret, RedisUrl, ScanKeys, ScanTurn, SharedCache};
 
 const TOKEN: &str = "made-up-token-made-up-token-0003";
 
@@ -217,6 +218,73 @@ impl Serve for Pretend {
             .unwrap()
             .insert((request.trainer, period), request.pace.unwrap_or_default());
         Ok(Response::new(proto::PutPaceResponse {}))
+    }
+
+    async fn get_scan_turn(
+        &self,
+        request: Request<proto::ScanRequest>,
+    ) -> Result<Response<proto::ScanTurnResponse>, Status> {
+        self.scan(request)?;
+        Ok(Response::new(proto::ScanTurnResponse {
+            turn: Some(proto::scan_turn_response::Turn::Fresh(proto::ScanFresh {
+                id: "made-up-scan".to_owned(),
+                remaining_ms: 60_000,
+            })),
+        }))
+    }
+
+    async fn get_scan_in_progress(
+        &self,
+        request: Request<proto::ScanRequest>,
+    ) -> Result<Response<proto::ScanInProgressResponse>, Status> {
+        self.scan(request)?;
+        Ok(Response::new(proto::ScanInProgressResponse {
+            listing: Some(proto::ScanListing {
+                listed_at_ms: 1_770_000_000_000,
+                started_at_ms: 0,
+                clubs: vec![listed_club()],
+            }),
+        }))
+    }
+
+    async fn get_published_scan(
+        &self,
+        request: Request<proto::ScanRequest>,
+    ) -> Result<Response<proto::PublishedScanResponse>, Status> {
+        self.scan(request)?;
+        Ok(Response::new(proto::PublishedScanResponse {
+            outcome: Some(proto::published_scan_response::Outcome::Clubs(
+                proto::ListedClubs {
+                    clubs: vec![listed_club()],
+                },
+            )),
+        }))
+    }
+}
+
+impl Pretend {
+    // Refuses a scan window other than the default one, and answers nothing while unavailable.
+    fn scan(&self, request: Request<proto::ScanRequest>) -> Result<(), Status> {
+        if self.mode == Mode::Unavailable {
+            return Err(Status::unavailable("unavailable"));
+        }
+        let expected = ScanKeys::new(&ScanConfig::default());
+        if request.into_inner().scan != expected.name() {
+            return Err(Status::invalid_argument("invalid_argument"));
+        }
+        Ok(())
+    }
+}
+
+fn listed_club() -> proto::ListedClub {
+    proto::ListedClub {
+        circle_id: 4321,
+        name: "Made-up club".to_owned(),
+        member_count: Some(29),
+        join_style: Some(1),
+        monthly_rank: Some(7),
+        archived: Some(false),
+        ..proto::ListedClub::default()
     }
 }
 
@@ -621,4 +689,40 @@ async fn with_club_tables_redis_is_neither_read_nor_written_while_the_service_an
         .unwrap();
     assert_eq!(in_redis.club.name, "From Redis");
     redis.delete(&club_key(only_in_redis, None)).await;
+}
+
+#[tokio::test]
+async fn scans_come_from_the_data_service_once_it_keeps_them() {
+    let (data, _) = pretend(&[], Mode::Answer).await;
+    let shared = SharedCache::none().with_scan_tables(data);
+    let config = ScanConfig::default();
+    match shared.scan_turn(&config).await {
+        ScanTurn::Fresh { id, remaining } => {
+            assert_eq!(id, "made-up-scan");
+            assert_eq!(remaining, Duration::from_secs(60));
+        }
+        _ => panic!("expected a current scan"),
+    }
+    let published = shared.published_scan(&config).await.unwrap();
+    let rows = published.outcome.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].circle_id, 4321);
+    assert_eq!(rows[0].member_count, Some(29));
+    let progress = shared.scan_in_progress(&config).await.unwrap();
+    assert_eq!(progress.listed_at_ms, 1_770_000_000_000);
+    assert_eq!(progress.rows[0].name, "Made-up club");
+}
+
+#[tokio::test]
+async fn without_an_answer_scans_fall_back() {
+    let (data, _) = pretend(&[], Mode::Unavailable).await;
+    let shared = SharedCache::none().with_scan_tables(data);
+    let config = ScanConfig::default();
+    // No Redis here, so the fallback has nothing, rather than failing.
+    assert!(matches!(
+        shared.scan_turn(&config).await,
+        ScanTurn::Unavailable
+    ));
+    assert!(shared.published_scan(&config).await.is_none());
+    assert!(shared.scan_in_progress(&config).await.is_none());
 }

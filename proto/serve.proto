@@ -36,6 +36,17 @@ service Serve {
   rpc GetPace(GetPaceRequest) returns (GetPaceResponse);
   // Stores a trainer's looked-up pace for `keep_ms` from now, replacing theirs.
   rpc PutPace(PutPaceRequest) returns (PutPaceResponse);
+
+  // The calls below answer when the service keeps the published scans (`TABLES=scans`), and are
+  // UNAVAILABLE otherwise.
+
+  // Where a scan window's scan stands: current, with its ID and how long it stays current, or
+  // being made.
+  rpc GetScanTurn(ScanRequest) returns (ScanTurnResponse);
+  // The listing saved by the scan being made. No listing in the answer if there's none.
+  rpc GetScanInProgress(ScanRequest) returns (ScanInProgressResponse);
+  // The scan last published: the listed clubs, or why it failed. No outcome if there's none.
+  rpc GetPublishedScan(ScanRequest) returns (PublishedScanResponse);
 }
 
 // A game month.
@@ -200,4 +211,79 @@ enum PaceFailure {
   PACE_FAILURE_NOT_ENOUGH_DATA = 2;
   PACE_FAILURE_INVALID_ID = 3;
   PACE_FAILURE_NO_FAN_DATA = 4;
+}
+
+// A scan window, as `{rank_from}-{rank_to}-{max_details}`, with `-{last_rank}` when the window
+// lists past `rank_to`.
+message ScanRequest {
+  string scan = 1;
+}
+
+message ScanTurnResponse {
+  oneof turn {
+    ScanFresh fresh = 1;
+    ScanWait wait = 2;
+  }
+}
+
+// A published scan that's current.
+message ScanFresh {
+  string id = 1;
+  uint64 remaining_ms = 2;
+}
+
+// A scan being made, or none current yet.
+message ScanWait {
+  // The ID of the scan being made, once it has saved its listing.
+  optional string progress = 1;
+}
+
+message ScanInProgressResponse {
+  optional ScanListing listing = 1;
+}
+
+message ScanListing {
+  // When the clubs were listed, in Unix milliseconds.
+  uint64 listed_at_ms = 1;
+  // When the scan started, in Unix milliseconds; 0 for the listing time.
+  uint64 started_at_ms = 2;
+  repeated ListedClub clubs = 3;
+}
+
+message PublishedScanResponse {
+  oneof outcome {
+    ListedClubs clubs = 1;
+    // A message that's safe to show visitors.
+    string error = 2;
+  }
+}
+
+message ListedClubs {
+  repeated ListedClub clubs = 1;
+}
+
+// A club as uma.moe's listing gave it.
+message ListedClub {
+  uint64 circle_id = 1;
+  string name = 2;
+  optional string comment = 3;
+  optional uint64 leader_viewer_id = 4;
+  optional string leader_name = 5;
+  optional int32 member_count = 6;
+  // The game's code: 1 open, 2 approval, 3 closed.
+  optional int32 join_style = 7;
+  optional int32 policy = 8;
+  optional string created_at = 9;
+  optional string last_updated = 10;
+  optional int32 monthly_rank = 11;
+  optional int64 monthly_point = 12;
+  optional int32 last_month_rank = 13;
+  optional int64 last_month_point = 14;
+  optional bool archived = 15;
+  optional string yesterday_updated = 16;
+  optional int64 yesterday_points = 17;
+  optional int32 yesterday_rank = 18;
+  optional int64 live_points = 19;
+  optional int32 live_rank = 20;
+  optional string last_live_update = 21;
 }

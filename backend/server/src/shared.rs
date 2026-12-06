@@ -17,6 +17,7 @@ use tokio::time::timeout;
 use tracing::{Instrument, Span};
 use uma_stable_match_umamoe_client::Circle;
 
+use crate::data_service::proto::scan_turn_response::Turn as ScanTurnReply;
 use crate::data_service::{DataService, Numbers};
 use crate::pool::{game_month, Period};
 use crate::scanner::ScanConfig;
@@ -91,6 +92,9 @@ pub struct SharedCache {
     // The data service, when it keeps the site's club data (`TABLES=clubs`):
     // medians, priors and paces go there, and to Redis only when it doesn't answer.
     tables: Option<DataService>,
+    // The data service, when it keeps the published scans (`TABLES=scans`): they're read there,
+    // and from Redis only when it doesn't answer.
+    scans: Option<DataService>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -215,14 +219,24 @@ impl SharedCache {
                 healthy: Arc::new(AtomicBool::new(true)),
             }),
             tables: None,
+            scans: None,
         })
     }
 
-    /// Keeps the site's club data (clubs, medians, priors, paces) in the data service's tables,
+    /// Keeps the site's club data (clubs, medians, priors, paces) in the data service,
     /// for `TABLES=clubs`: reads and writes go there, and to Redis only when it doesn't answer.
     pub fn with_club_tables(self, data: DataService) -> Self {
         Self {
             tables: Some(data),
+            ..self
+        }
+    }
+
+    /// Reads the published scans from the data service, for `TABLES=scans`, and from Redis only
+    /// when it doesn't answer.
+    pub fn with_scan_tables(self, data: DataService) -> Self {
+        Self {
+            scans: Some(data),
             ..self
         }
     }
@@ -558,6 +572,19 @@ impl SharedCache {
 
     /// Whether a scan is published and current, or one is still being made.
     pub(crate) async fn scan_turn(&self, config: &ScanConfig) -> ScanTurn {
+        if let Some(data) = &self.scans {
+            if let Some(turn) = data.scan_turn(ScanKeys::new(config).name()).await {
+                return match turn {
+                    ScanTurnReply::Fresh(fresh) => ScanTurn::Fresh {
+                        id: fresh.id,
+                        remaining: Duration::from_millis(fresh.remaining_ms),
+                    },
+                    ScanTurnReply::Wait(wait) => ScanTurn::Wait {
+                        progress: wait.progress.filter(|id| !id.is_empty()),
+                    },
+                };
+            }
+        }
         let Backend::Redis(redis) = &self.backend else {
             return ScanTurn::Unavailable;
         };
@@ -582,12 +609,22 @@ impl SharedCache {
 
     /// The club list saved by the scan in progress for this scan window.
     pub(crate) async fn scan_in_progress(&self, config: &ScanConfig) -> Option<ScanInProgress> {
+        if let Some(data) = &self.scans {
+            if let Some(found) = data.scan_in_progress(ScanKeys::new(config).name()).await {
+                return found;
+            }
+        }
         self.get_within(&ScanKeys::new(config).progress, SNAPSHOT_TIMEOUT)
             .await
     }
 
     /// The scan last published for this scan window.
     pub(crate) async fn published_scan(&self, config: &ScanConfig) -> Option<PublishedScan> {
+        if let Some(data) = &self.scans {
+            if let Some(found) = data.published_scan(ScanKeys::new(config).name()).await {
+                return found;
+            }
+        }
         self.get_within(&ScanKeys::new(config).latest, SNAPSHOT_TIMEOUT)
             .await
     }
@@ -695,6 +732,14 @@ impl ScanKeys {
             progress_id: format!("{base}:progress-id"),
             base,
         }
+    }
+
+    /// The scan window's name: [`ScanKeys::base`] without the key prefix.
+    pub fn name(&self) -> &str {
+        self.base
+            .strip_prefix(KEY_PREFIX)
+            .and_then(|rest| rest.strip_prefix(":scan:"))
+            .unwrap_or(&self.base)
     }
 }
 
