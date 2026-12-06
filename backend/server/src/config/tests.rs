@@ -980,8 +980,11 @@ fn club_tables_need_the_data_service() {
     let both = with_service("clubs,discord").unwrap();
     assert!(both.club_tables && both.discord_tables);
     assert!(!with_service("clubs").unwrap().discord_tables);
+    let all = with_service("clubs,discord,scans").unwrap();
+    assert!(all.club_tables && all.discord_tables && all.scan_tables);
+    assert!(!with_service("clubs").unwrap().scan_tables);
     assert!(matches!(
-        with_service("clubs,scans").unwrap_err(),
+        with_service("clubs,sessions").unwrap_err(),
         ConfigError::InvalidTables(_)
     ));
     let error = Config::from_lookup(lookup(&[

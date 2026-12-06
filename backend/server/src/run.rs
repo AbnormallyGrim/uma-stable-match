@@ -106,6 +106,13 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
         .map(DataService::connect_lazy)
         .transpose()?;
     let shared = with_club_tables(shared, data_service.as_ref(), config.club_tables);
+    let shared = match &config.data_service {
+        Some(data) if config.scan_tables => {
+            tracing::info!("reading the published scans from the data service");
+            shared.with_scan_tables(DataService::for_scans(data)?)
+        }
+        _ => shared,
+    };
 
     let listener = TcpListener::bind(config.bind_addr)
         .await
@@ -336,7 +343,7 @@ async fn shutdown_signal() {
     tracing::info!("shutting down");
 }
 
-/// `shared`, keeping the club data in the data service's tables when `club_tables` is set
+/// `shared`, keeping the club data in the data service when `club_tables` is set
 /// (`TABLES=clubs`) and there is a data service.
 pub fn with_club_tables(
     shared: SharedCache,

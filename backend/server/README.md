@@ -47,7 +47,7 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 | `REDIS_KEY_SECRET` | none | Required with `REDIS_URL`: at least 32 characters, the same on every instance. Keys the hash that replaces trainer IDs in Redis |
 | `DATA_SERVICE_URL` | none | An `http://` or `https://` URL of the data service, asked for clubs before Redis and sent every club written to Redis. Set with `DATA_SERVICE_TOKEN`. Unset, clubs come from Redis only. See [Data service](#data-service) |
 | `DATA_SERVICE_TOKEN` | none | Required with `DATA_SERVICE_URL`: at least 32 characters, the token the data service checks |
-| `TABLES` | none | A comma-separated list. `clubs` keeps clubs, medians, priors and paces in the data service: read and written there, and in Redis only when it doesn't answer; see [Club data in the data service](#club-data-in-the-data-service). `discord` keeps the Discord bot's data there; see [the Discord README](../discord/README.md#the-data-service). Needs `DATA_SERVICE_URL` |
+| `TABLES` | none | A comma-separated list. `clubs` keeps clubs, medians, priors and paces in the data service: read and written there, and in Redis only when it doesn't answer; see [Club data in the data service](#club-data-in-the-data-service). `discord` keeps the Discord bot's data there; see [the Discord README](../discord/README.md#the-data-service). `scans` reads the published scans from it; see [Following scans](#following-scans). Needs `DATA_SERVICE_URL` |
 | `TURNSTILE_SITE_KEY` | none | Cloudflare Turnstile's public site key, which the web app uses to show the challenge. Set it with the next two to turn on the [human check](#human-check). Unset, the check is off |
 | `TURNSTILE_SECRET_KEY` | none | Required with `TURNSTILE_SITE_KEY`: Turnstile's secret key |
 | `TOKEN_SIGNING_KEY` | none | Required with `TURNSTILE_SITE_KEY` and with `DISCORD_APP_ID`: at least 32 characters, the same on every instance. Signs the tokens the human check issues and Discord's sign-in cookies |
@@ -279,6 +279,8 @@ With `TABLES=clubs`, the data service keeps the club data: clubs, clubs' exact m
 | No current scan | Reports `scanning: true` and checks again every second. Once a scan in progress has saved its club list, builds a provisional pool from it so searches can be answered |
 | A scan is marked current but its rows are gone | Waits a minute and checks again |
 | Redis doesn't answer | Keeps its current pool and checks again a minute later |
+
+With `TABLES` having `scans`, the turn, the published scan and the saved club list come from the data service instead (`GetScanTurn`, `GetPublishedScan`, `GetScanInProgress`), named after the scan window (`ScanKeys::name`, such as `80-900-200`). The published scan can be large, so these calls get 5 seconds. When the data service fails, times out or says `UNAVAILABLE`, the server reads Redis, as without the setting; a failure is counted in `data_service_read_errors_total` and doesn't make club reads back off.
 
 A saved club list is only used if it's less than `SCAN_INTERVAL_MINUTES` old (180 minutes when unset). A failed scan is published too: the server records the same error, keeps its last results, and waits for the next one. `scan_turns_total` counts the turns as `wait`, `fresh` and `unavailable`.
 

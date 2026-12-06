@@ -12,9 +12,11 @@ use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Request, Status};
 use uma_stable_match_scoring::{Club, JoinStyle, MemberSnapshot};
+use uma_stable_match_umamoe_client::Circle;
 
 use crate::details::StoredClub;
 use crate::pool::Period;
+use crate::shared::{PublishedScan, ScanInProgress};
 use crate::timing::utc_now;
 
 /// gRPC code generated from `proto/serve.proto`.
@@ -28,6 +30,7 @@ use proto::serve_client::ServeClient;
 const MIN_TOKEN_LEN: usize = 32;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const OP_TIMEOUT: Duration = Duration::from_millis(500);
+const SCAN_TIMEOUT: Duration = Duration::from_secs(5);
 // After a failure, calls go straight to Redis for this long.
 const BACKOFF: Duration = Duration::from_secs(30);
 /// The data service's name for the search total.
@@ -125,6 +128,11 @@ impl DataService {
     /// A client that connects on its first call.
     pub fn connect_lazy(config: &DataServiceConfig) -> Result<Self, DataServiceError> {
         Self::with_timeout(config, OP_TIMEOUT)
+    }
+
+    /// A client for the published scans, which are larger than a club and get 5 seconds.
+    pub fn for_scans(config: &DataServiceConfig) -> Result<Self, DataServiceError> {
+        Self::with_timeout(config, SCAN_TIMEOUT)
     }
 
     pub(crate) fn with_timeout(
@@ -387,6 +395,77 @@ impl DataService {
         }
     }
 
+    /// Where `scan`'s scan stands, or `None` if the service didn't answer.
+    pub(crate) async fn scan_turn(&self, scan: &str) -> Option<proto::scan_turn_response::Turn> {
+        let mut client = self.client.clone();
+        let request = scan_request(scan);
+        self.read("get_scan_turn", async move {
+            client.get_scan_turn(request).await
+        })
+        .await?
+        .turn
+    }
+
+    /// The listing saved by `scan`'s scan in progress: `Some(None)` if there's none, `None` if the
+    /// service didn't answer.
+    pub(crate) async fn scan_in_progress(&self, scan: &str) -> Option<Option<ScanInProgress>> {
+        let mut client = self.client.clone();
+        let request = scan_request(scan);
+        let reply = self
+            .read("get_scan_in_progress", async move {
+                client.get_scan_in_progress(request).await
+            })
+            .await?;
+        Some(reply.listing.map(|listing| ScanInProgress {
+            listed_at_ms: listing.listed_at_ms,
+            started_at_ms: listing.started_at_ms,
+            rows: listing.clubs.into_iter().map(circle).collect(),
+        }))
+    }
+
+    /// The scan last published for `scan`: `Some(None)` if there's none, `None` if the service
+    /// didn't answer.
+    pub(crate) async fn published_scan(&self, scan: &str) -> Option<Option<PublishedScan>> {
+        let mut client = self.client.clone();
+        let request = scan_request(scan);
+        let reply = self
+            .read("get_published_scan", async move {
+                client.get_published_scan(request).await
+            })
+            .await?;
+        Some(reply.outcome.map(|outcome| PublishedScan {
+            outcome: match outcome {
+                proto::published_scan_response::Outcome::Clubs(listed) => {
+                    Ok(listed.clubs.into_iter().map(circle).collect())
+                }
+                proto::published_scan_response::Outcome::Error(message) => Err(message),
+            },
+        }))
+    }
+
+    // A read that, like the medians', counts a failure without making club reads back off.
+    async fn read<T>(
+        &self,
+        call: &'static str,
+        sent: impl std::future::Future<Output = Result<tonic::Response<T>, Status>>,
+    ) -> Option<T> {
+        if utc_now().timestamp_millis() < self.skip_until.load(Ordering::Relaxed) {
+            count_read(call, "skipped");
+            return None;
+        }
+        match tokio::time::timeout(self.timeout, sent).await {
+            Ok(Ok(response)) => Some(response.into_inner()),
+            Ok(Err(status)) => {
+                count_read(call, &format!("{:?}", status.code()));
+                None
+            }
+            Err(_) => {
+                count_read(call, "timed out");
+                None
+            }
+        }
+    }
+
     // Whether the write went through.
     async fn write(
         &self,
@@ -459,6 +538,38 @@ fn count_read(call: &'static str, reason: &str) {
 fn count_write(call: &'static str, outcome: &'static str) {
     metrics::counter!("data_service_writes_total", "call" => call, "outcome" => outcome)
         .increment(1);
+}
+
+fn scan_request(scan: &str) -> proto::ScanRequest {
+    proto::ScanRequest {
+        scan: scan.to_owned(),
+    }
+}
+
+fn circle(club: proto::ListedClub) -> Circle {
+    Circle {
+        circle_id: club.circle_id,
+        name: club.name,
+        comment: club.comment,
+        leader_viewer_id: club.leader_viewer_id,
+        leader_name: club.leader_name,
+        member_count: club.member_count,
+        join_style: club.join_style,
+        policy: club.policy,
+        created_at: club.created_at,
+        last_updated: club.last_updated,
+        monthly_rank: club.monthly_rank,
+        monthly_point: club.monthly_point,
+        last_month_rank: club.last_month_rank,
+        last_month_point: club.last_month_point,
+        archived: club.archived,
+        yesterday_updated: club.yesterday_updated,
+        yesterday_points: club.yesterday_points,
+        yesterday_rank: club.yesterday_rank,
+        live_points: club.live_points,
+        live_rank: club.live_rank,
+        last_live_update: club.last_live_update,
+    }
 }
 
 fn proto_period(period: Option<Period>) -> Option<proto::Period> {

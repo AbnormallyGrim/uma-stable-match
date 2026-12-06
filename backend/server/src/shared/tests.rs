@@ -79,11 +79,13 @@ fn scan_keys_depend_on_the_scan_window() {
     assert_eq!(keys.progress, "usm:v1:scan:80-900-200:progress");
     assert_eq!(keys.progress_id, "usm:v1:scan:80-900-200:progress-id");
     assert_eq!(keys.base, "usm:v1:scan:80-900-200");
+    assert_eq!(keys.name(), "80-900-200");
     let other = ScanKeys::new(&ScanConfig {
         rank_to: 500,
         ..ScanConfig::default()
     });
     assert_eq!(other.lock, "usm:v1:scan:80-500-200:lock");
+    assert_eq!(other.name(), "80-500-200");
 }
 
 #[tokio::test]
