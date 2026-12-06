@@ -15,12 +15,6 @@
       "id": "prometheus",
       "name": "Prometheus",
       "version": "1.0.0"
-    },
-    {
-      "type": "grafana",
-      "id": "grafana",
-      "name": "Grafana",
-      "version": "10.4.0"
     }
   ],
   "annotations": {
@@ -36,45 +30,12 @@
         "iconColor": "rgba(0, 211, 255, 1)",
         "name": "Annotations & Alerts",
         "type": "dashboard"
-      },
-      {
-        "name": "Errors logged",
-        "datasource": {
-          "type": "prometheus",
-          "uid": "${DS_PROMETHEUS}"
-        },
-        "enable": true,
-        "hide": false,
-        "iconColor": "red",
-        "expr": "round(sum by (message, error) (increase(log_events_total{app=~\"$app\", container=~\"$container\", level=\"error\"}[5m]))) > 0",
-        "step": "5m",
-        "titleFormat": "Error: {{message}}",
-        "textFormat": "{{error}}",
-        "tagKeys": "level",
-        "useValueForTime": false
-      },
-      {
-        "name": "Warnings logged",
-        "datasource": {
-          "type": "prometheus",
-          "uid": "${DS_PROMETHEUS}"
-        },
-        "enable": false,
-        "hide": false,
-        "iconColor": "orange",
-        "expr": "round(sum by (message, error) (increase(log_events_total{app=~\"$app\", container=~\"$container\", level=\"warn\"}[5m]))) > 0",
-        "step": "5m",
-        "titleFormat": "Warning: {{message}}",
-        "textFormat": "{{error}}",
-        "tagKeys": "level",
-        "useValueForTime": false
       }
     ]
   },
-  "description": "What went wrong and when, with each error's message and line, and the site's traffic. Counts are per 5 minutes.",
   "editable": true,
   "fiscalYearStartMonth": 0,
-  "graphTooltip": 1,
+  "graphTooltip": 0,
   "id": null,
   "links": [
     {
@@ -85,25 +46,25 @@
       ],
       "asDropdown": false,
       "keepTime": true,
-      "includeVars": true,
+      "includeVars": false,
       "targetBlank": false,
       "icon": "external link"
     },
     {
       "title": "Warnings and errors in Sentry",
       "type": "link",
-      "icon": "external link",
-      "targetBlank": true,
       "url": "https://uma-stable-match.sentry.io/explore/logs/?project=uma-stable-match-server&logsQuery=severity%3A%5Bwarn%2Cerror%5D%20fly.app%3A%5B${app:csv}%5D&start=${__from:date:iso}&end=${__to:date:iso}",
-      "tooltip": "Every warning and error from the chosen apps in the dashboard's time range, with all their fields"
+      "targetBlank": true,
+      "icon": "external link",
+      "tooltip": "Opens every warning and error from the chosen apps for the dashboard's time range"
     }
   ],
   "liveNow": false,
   "panels": [
     {
-      "id": 1,
       "type": "row",
-      "title": "At a glance (dashboard's time range)",
+      "id": 1000,
+      "title": "Searches",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -114,75 +75,19 @@
       "panels": []
     },
     {
+      "id": 203,
       "type": "stat",
-      "title": "Site visits",
-      "description": "Times the site was opened: each opening asks for its features once. Reloads count again.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "round(sum by () (increase(http_requests_total{app=~\"$app\", container=~\"$container\", route=\"/api/v1/features\"}[$__range])))",
-          "legendFormat": "__auto",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "textMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+      "title": "Amount of Searches",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
       },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "0",
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "text",
-                "value": null
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "id": 2,
       "gridPos": {
-        "h": 4,
-        "w": 3,
+        "h": 5,
+        "w": 8,
         "x": 0,
         "y": 1
       },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Searches",
-      "description": "Searches answered, whatever the result.",
       "targets": [
         {
           "refId": "A",
@@ -190,13 +95,18 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "round(sum by () (increase(http_requests_total{app=~\"$app\", container=~\"$container\", route=\"/api/v1/recommendations\"}[$__range])))",
-          "legendFormat": "__auto",
-          "range": true,
-          "instant": false
+          "expr": "sum(increase(http_requests_total{route=\"/api/v1/recommendations\", app=~\"$app\"}[$__range]))",
+          "legendFormat": "searches",
+          "instant": true,
+          "range": false
         }
       ],
       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -204,51 +114,41 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
+        "showPercentChange": false,
         "textMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "wideLayout": true
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "0",
-          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "text",
-                "value": null
+                "value": null,
+                "color": "blue"
               }
             ]
           },
-          "color": {
-            "mode": "thresholds"
-          }
+          "decimals": 0
         },
         "overrides": []
-      },
-      "id": 3,
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 3,
-        "y": 1
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
       }
     },
     {
+      "id": 206,
       "type": "stat",
-      "title": "Server errors (5xx)",
-      "description": "Requests the server answered with a 5xx status.",
+      "title": "Searches since launch",
+      "description": "Every successful search since launch, kept in Redis, so it ignores the time range. Empty without Redis.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
       "targets": [
         {
           "refId": "A",
@@ -256,13 +156,18 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "round(sum by () (increase(http_requests_total{app=~\"$app\", container=~\"$container\", status=~\"5..\"}[$__range])))",
-          "legendFormat": "__auto",
-          "range": true,
-          "instant": false
+          "expr": "max(searches_total{app=~\"$app\"})",
+          "legendFormat": "total",
+          "instant": true,
+          "range": false
         }
       ],
       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -270,55 +175,40 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
+        "showPercentChange": false,
         "textMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "wideLayout": true
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "0",
-          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 1
+                "value": null,
+                "color": "blue"
               }
             ]
           },
-          "color": {
-            "mode": "thresholds"
-          }
+          "decimals": 0
         },
         "overrides": []
-      },
-      "id": 4,
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 6,
-        "y": 1
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
       }
     },
     {
+      "id": 204,
       "type": "stat",
-      "title": "Errors logged",
-      "description": "Error lines the server logged. The table below says what they were.",
+      "title": "Searches by status",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
       "targets": [
         {
           "refId": "A",
@@ -326,13 +216,18 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "round(sum by () (increase(log_events_total{app=~\"$app\", container=~\"$container\", level=\"error\"}[$__range])))",
-          "legendFormat": "__auto",
-          "range": true,
-          "instant": false
+          "expr": "sum by (status) (increase(http_requests_total{route=\"/api/v1/recommendations\", app=~\"$app\"}[$__range]))",
+          "legendFormat": "{{status}}",
+          "instant": true,
+          "range": false
         }
       ],
       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -340,55 +235,40 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
+        "showPercentChange": false,
         "textMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "wideLayout": true
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "0",
-          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 1
+                "value": null,
+                "color": "blue"
               }
             ]
           },
-          "color": {
-            "mode": "thresholds"
-          }
+          "decimals": 0
         },
         "overrides": []
-      },
-      "id": 5,
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 9,
-        "y": 1
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
       }
     },
     {
-      "type": "stat",
-      "title": "Warnings logged",
-      "description": "Warning lines the server logged.",
+      "id": 205,
+      "type": "timeseries",
+      "title": "Searches per 5 minutes",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
       "targets": [
         {
           "refId": "A",
@@ -396,69 +276,111 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "round(sum by () (increase(log_events_total{app=~\"$app\", container=~\"$container\", level=\"warn\"}[$__range])))",
-          "legendFormat": "__auto",
-          "range": true,
-          "instant": false
+          "expr": "sum by (status) (increase(http_requests_total{route=\"/api/v1/recommendations\", app=~\"$app\"}[5m]))",
+          "legendFormat": "{{status}}",
+          "interval": "5m",
+          "range": true
         }
       ],
       "options": {
-        "reduceOptions": {
+        "legend": {
           "calcs": [
-            "lastNotNull"
+            "sum"
           ],
-          "fields": "",
-          "values": false
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
         },
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "textMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "0",
-          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
-                "value": null
+                "value": null,
+                "color": "green"
               },
               {
-                "color": "orange",
-                "value": 1
+                "value": 80,
+                "color": "red"
               }
             ]
           },
           "color": {
-            "mode": "thresholds"
-          }
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0
         },
         "overrides": []
-      },
-      "id": 6,
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 12,
-        "y": 1
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
       }
     },
     {
+      "type": "row",
+      "id": 1001,
+      "title": "Health",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "panels": []
+    },
+    {
+      "id": 30,
       "type": "stat",
-      "title": "Failed uma.moe calls",
-      "description": "uma.moe calls answered with anything but a 2xx or 404, or that got no answer.",
+      "title": "Redis",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 15
+      },
       "targets": [
         {
           "refId": "A",
@@ -466,83 +388,18 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "round(sum by () (increase(umamoe_requests_total{app=~\"$app\", container=~\"$container\", status!~\"2..|404\"}[$__range])))",
-          "legendFormat": "__auto",
-          "range": true,
-          "instant": false
+          "expr": "redis_up{app=~\"$app\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
         }
       ],
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
-        "textMode": "auto",
         "orientation": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "0",
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "id": 7,
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 15,
-        "y": 1
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Since the last scan",
-      "description": "Time since a scan last loaded successfully. Over a day usually means scans are failing.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "time() - max(scan_last_success_timestamp_seconds{app=~\"$app\", container=~\"$container\"})",
-          "legendFormat": "__auto",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "options": {
+        "percentChangeColorMode": "standard",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -550,93 +407,12 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
+        "showPercentChange": false,
         "textMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "wideLayout": true
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
-          "decimals": 0,
-          "noValue": "–",
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 86400
-              },
-              {
-                "color": "red",
-                "value": 172800
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "id": 8,
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 18,
-        "y": 1
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      }
-    },
-    {
-      "type": "stat",
-      "title": "Data service",
-      "description": "Whether the data service answered the server's last call. Absent when the server runs without one.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "min(data_service_up{app=~\"$app\", container=~\"$container\"})",
-          "legendFormat": "__auto",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "textMode": "auto",
-        "orientation": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "noValue": "0",
           "mappings": [
             {
               "type": "value",
@@ -656,50 +432,34 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
-                "value": null
+                "value": null,
+                "color": "green"
               },
               {
-                "color": "green",
-                "value": 1
+                "value": 80,
+                "color": "red"
               }
             ]
-          },
-          "color": {
-            "mode": "thresholds"
           }
         },
         "overrides": []
       },
-      "id": 9,
-      "gridPos": {
-        "h": 4,
-        "w": 3,
-        "x": 21,
-        "y": 1
-      },
+      "description": "No value means Redis isn't configured."
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Since last successful scan",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
-      }
-    },
-    {
-      "id": 10,
-      "type": "row",
-      "title": "What went wrong, when (5-minute buckets)",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 5
       },
-      "panels": []
-    },
-    {
-      "type": "timeseries",
-      "title": "Problems per 5 minutes",
-      "description": "Everything that went wrong, side by side, so a spike can be lined up with its cause. Red markers on every graph are logged errors: hover one to read it. The Warnings logged toggle at the top adds markers for warnings.",
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 15
+      },
       "targets": [
         {
           "refId": "A",
@@ -707,132 +467,693 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "round(sum by () (increase(http_requests_total{app=~\"$app\", container=~\"$container\", status=~\"5..\"}[$__interval])))",
-          "legendFormat": "5xx responses",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "round(sum by () (increase(log_events_total{app=~\"$app\", container=~\"$container\", level=\"error\"}[$__interval])))",
-          "legendFormat": "Errors logged",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "round(sum by () (increase(log_events_total{app=~\"$app\", container=~\"$container\", level=\"warn\"}[$__interval])))",
-          "legendFormat": "Warnings logged",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "D",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "round(sum by () (increase(umamoe_requests_total{app=~\"$app\", container=~\"$container\", status!~\"2..|404\"}[$__interval])))",
-          "legendFormat": "Failed uma.moe calls",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "E",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "(round(sum by () (increase(data_service_errors_total{app=~\"$app\", container=~\"$container\"}[$__interval]))) or vector(0)) + (round(sum by () (increase(data_service_read_errors_total{app=~\"$app\", container=~\"$container\"}[$__interval]))) or vector(0))",
-          "legendFormat": "Failed data service calls",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "F",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "round(sum by () (increase(scans_total{app=~\"$app\", container=~\"$container\", result=\"error\"}[$__interval])))",
-          "legendFormat": "Failed scans",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "G",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "round(sum by () (increase(human_checks_total{app=~\"$app\", container=~\"$container\", result=\"unavailable\"}[$__interval])))",
-          "legendFormat": "Human check unavailable",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "H",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "round(sum by () (increase(http_requests_total{app=~\"$app\", container=~\"$container\", status=\"429\"}[$__interval])))",
-          "legendFormat": "Rate limited (429)",
-          "range": true,
-          "instant": false
+          "expr": "time() - scan_last_success_timestamp_seconds{app=~\"$app\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
         }
       ],
-      "interval": "5m",
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 300,
+      "type": "stat",
+      "title": "uma.moe errors in the last hour",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 15
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum(increase(umamoe_requests_total{status!~\"2..\", app=~\"$app\"}[1h]))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "description": "uma.moe calls that didn't get a 2xx answer, including timeouts and connection errors. The Data pipeline dashboard has the detail."
+    },
+    {
+      "type": "row",
+      "id": 1002,
+      "title": "Web traffic",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
+      "panels": []
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Requests per second by route and status",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 21
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (route, status) (rate(http_requests_total{app=~\"$app\"}[1m]))",
+          "legendFormat": "{{route}} {{status}}"
+        }
+      ],
       "options": {
         "legend": {
-          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
           "displayMode": "table",
           "placement": "right",
-          "calcs": [
-            "sum"
-          ]
+          "showLegend": true
         },
         "tooltip": {
+          "hideZeros": false,
           "mode": "multi",
           "sort": "desc"
         }
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "min": 0,
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 85,
-            "lineWidth": 1,
-            "barAlignment": 1,
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            },
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0,
-            "gradientMode": "none"
+          "unit": "reqps",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
           },
           "color": {
             "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
           }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Error responses per minute by status",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (status, route) (rate(http_requests_total{status=~\"4..|5..\", app=~\"$app\"}[5m])) * 60",
+          "legendFormat": "{{status}} {{route}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Response time p95 by route",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 37
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_bucket{app=~\"$app\"}[5m])))",
+          "legendFormat": "{{route}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Visitors rate limited per minute",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 45
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (limit) (rate(rate_limited_total{app=~\"$app\"}[5m])) * 60",
+          "legendFormat": "{{limit}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 24,
+      "type": "stat",
+      "title": "Status codes in the last hour",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 16,
+        "x": 8,
+        "y": 45
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (status) (increase(http_requests_total{app=~\"$app\"}[$__range]))",
+          "legendFormat": "{{status}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "id": 1003,
+      "title": "Errors",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 53
+      },
+      "panels": []
+    },
+    {
+      "id": 207,
+      "type": "timeseries",
+      "title": "Warnings and errors logged per hour",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 54
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "sum by (level) (increase(log_events_total{app=~\"$app\"}[1h]))",
+          "legendFormat": "{{level}}",
+          "interval": "1h"
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 80,
+                "color": "red"
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "5xx responses"
+              "options": "error"
             },
             "properties": [
               {
@@ -847,22 +1168,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Errors logged"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "dark-red"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Warnings logged"
+              "options": "warn"
             },
             "properties": [
               {
@@ -873,198 +1179,25 @@
                 }
               }
             ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Failed uma.moe calls"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "purple"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Failed data service calls"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "blue"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Failed scans"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "yellow"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Human check unavailable"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "super-light-red"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Rate limited (429)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "text"
-                }
-              }
-            ]
           }
         ]
-      },
-      "id": 11,
-      "gridPos": {
-        "h": 9,
-        "w": 24,
-        "x": 0,
-        "y": 6
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
       }
     },
     {
-      "type": "timeseries",
-      "title": "Warnings and errors per 5 minutes, by message",
-      "description": "Each warning and error by what it said. The table below has the full error, the line that logged it and when it was first and last seen.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "label_replace(round(sum by (level, message) (increase(log_events_total{app=~\"$app\", container=~\"$container\"}[$__interval]))), \"message\", \"(message not recorded)\", \"message\", \"\")",
-          "legendFormat": "{{level}}: {{message}}",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "interval": "5m",
-      "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "table",
-          "placement": "right",
-          "calcs": [
-            "sum"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "min": 0,
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 85,
-            "lineWidth": 1,
-            "barAlignment": 1,
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            },
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0,
-            "gradientMode": "none"
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "^error: "
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "red"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "id": 12,
-      "gridPos": {
-        "h": 9,
-        "w": 24,
-        "x": 0,
-        "y": 15
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      }
-    },
-    {
-      "id": 13,
-      "type": "row",
-      "title": "Warnings and errors",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 24
-      },
-      "panels": []
-    },
-    {
+      "id": 201,
       "type": "table",
-      "title": "Every warning and error in the time range",
-      "description": "One row per distinct message, error and line in the code, newest first. Select a file to open those logs in Sentry, with every field they were logged with. Long messages are cut at 160 characters; past 500 distinct rows, new ones are counted together. Files outside this repository are from libraries.",
+      "title": "Warnings and errors by where they were logged",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Each row is one log line in the code, for each app. Select a row's file to open that line's warnings and errors from that app in Sentry Logs, for the dashboard's time range. Rows with no file are warnings from libraries the server uses.",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 62
+      },
       "targets": [
         {
           "refId": "A",
@@ -1072,60 +1205,14 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sort_desc(label_replace(label_replace(round(sum by (app, level, message, error, file, line) (increase(log_events_total{app=~\"$app\", container=~\"$container\"}[$__range]))) > 0, \"message\", \"(not recorded by this server version)\", \"message\", \"\"), \"error\", \"–\", \"error\", \"\"))",
-          "legendFormat": "__auto",
-          "range": false,
+          "expr": "sort_desc(sum by (app, level, file, line) (increase(log_events_total{app=~\"$app\"}[$__range])) > 0)",
+          "legendFormat": "",
           "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "label_replace(label_replace(max by (app, level, message, error, file, line) (max_over_time(timestamp(increase(log_events_total{app=~\"$app\", container=~\"$container\"}[1m]) > 0)[$__range:1m])) * 1000, \"message\", \"(not recorded by this server version)\", \"message\", \"\"), \"error\", \"–\", \"error\", \"\")",
-          "legendFormat": "__auto",
           "range": false,
-          "instant": true,
-          "format": "table"
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "label_replace(label_replace(min by (app, level, message, error, file, line) (min_over_time(timestamp(increase(log_events_total{app=~\"$app\", container=~\"$container\"}[1m]) > 0)[$__range:1m])) * 1000, \"message\", \"(not recorded by this server version)\", \"message\", \"\"), \"error\", \"–\", \"error\", \"\")",
-          "legendFormat": "__auto",
-          "range": false,
-          "instant": true,
           "format": "table"
         }
       ],
       "transformations": [
-        {
-          "id": "merge",
-          "options": {}
-        },
-        {
-          "id": "filterByValue",
-          "options": {
-            "filters": [
-              {
-                "fieldName": "Value #A",
-                "config": {
-                  "id": "greater",
-                  "options": {
-                    "value": 0
-                  }
-                }
-              }
-            ],
-            "type": "include",
-            "match": "any"
-          }
-        },
         {
           "id": "organize",
           "options": {
@@ -1133,26 +1220,18 @@
               "Time": true
             },
             "indexByName": {
-              "Value #B": 0,
+              "app": 0,
               "level": 1,
-              "message": 2,
-              "error": 3,
-              "file": 4,
-              "line": 5,
-              "Value #A": 6,
-              "Value #C": 7,
-              "app": 8
+              "file": 2,
+              "line": 3,
+              "Value": 4
             },
             "renameByName": {
               "app": "App",
               "level": "Level",
-              "message": "Message",
-              "error": "Error",
               "file": "File",
               "line": "Line",
-              "Value #A": "Count",
-              "Value #B": "Last seen",
-              "Value #C": "First seen"
+              "Value": "Count"
             }
           }
         }
@@ -1169,7 +1248,7 @@
         },
         "sortBy": [
           {
-            "displayName": "Last seen",
+            "displayName": "Count",
             "desc": true
           }
         ]
@@ -1181,12 +1260,29 @@
             "cellOptions": {
               "type": "auto"
             },
-            "inspect": true,
-            "filterable": true
+            "inspect": false
           },
           "decimals": 0
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "File"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in Sentry Logs",
+                    "url": "https://uma-stable-match.sentry.io/explore/logs/?project=uma-stable-match-server&logsQuery=severity%3A%5Bwarn%2Cerror%5D%20fly.app%3A${__data.fields.app:percentencode}%20code.file.path%3A%22${__data.fields.file:percentencode}%22%20code.line.number%3A${__data.fields.line}&start=${__from:date:iso}&end=${__to:date:iso}",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byName",
@@ -1218,403 +1314,12 @@
                 ]
               }
             ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Last seen"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "dateTimeAsLocalNoDateIfToday"
-              },
-              {
-                "id": "custom.width",
-                "value": 195
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "First seen"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "dateTimeAsLocalNoDateIfToday"
-              },
-              {
-                "id": "custom.width",
-                "value": 195
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Level"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 70
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Line"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 60
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Count"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 70
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "App"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 150
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Message"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 330
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Error"
-            },
-            "properties": [
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "auto",
-                  "wrapText": true
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "File"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 280
-              },
-              {
-                "id": "links",
-                "value": [
-                  {
-                    "title": "Open these logs in Sentry",
-                    "targetBlank": true,
-                    "url": "https://uma-stable-match.sentry.io/explore/logs/?project=uma-stable-match-server&logsQuery=severity%3A%5Bwarn%2Cerror%5D%20fly.app%3A${__data.fields.App:percentencode}%20code.file.path%3A%22${__data.fields.File:percentencode}%22%20code.line.number%3A${__data.fields.Line}&start=${__from:date:iso}&end=${__to:date:iso}"
-                  }
-                ]
-              }
-            ]
           }
         ]
-      },
-      "id": 14,
-      "gridPos": {
-        "h": 13,
-        "w": 24,
-        "x": 0,
-        "y": 25
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      }
-    },
-    {
-      "id": 15,
-      "type": "row",
-      "title": "Traffic",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 38
-      },
-      "panels": []
-    },
-    {
-      "type": "timeseries",
-      "title": "Requests per 5 minutes, by status",
-      "description": "Every request but Fly's health checks, by HTTP status.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "round(sum by (status) (increase(http_requests_total{app=~\"$app\", container=~\"$container\", route!=\"/api/v1/health\"}[$__interval])))",
-          "legendFormat": "{{status}}",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "interval": "5m",
-      "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom",
-          "calcs": [
-            "sum"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "min": 0,
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 85,
-            "lineWidth": 1,
-            "barAlignment": 1,
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            },
-            "showPoints": "never",
-            "spanNulls": false,
-            "axisSoftMin": 0,
-            "gradientMode": "none"
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "^2..$"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "green"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "^3..$"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "blue"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "^4..$"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "orange"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "^5..$"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "red"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": "^(timeout|connect_error|transport_error)$"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "purple"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "id": 16,
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 39
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
-      }
-    },
-    {
-      "type": "timeseries",
-      "title": "Response time",
-      "description": "How long the server took to answer, across all routes but health checks. Gaps mean no requests.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(http_request_duration_seconds_bucket{app=~\"$app\", container=~\"$container\", route!=\"/api/v1/health\"}[$__interval])))",
-          "legendFormat": "median",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{app=~\"$app\", container=~\"$container\", route!=\"/api/v1/health\"}[$__interval])))",
-          "legendFormat": "95th percentile",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
-          },
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{app=~\"$app\", container=~\"$container\", route!=\"/api/v1/health\"}[$__interval])))",
-          "legendFormat": "99th percentile",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "interval": "5m",
-      "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom",
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "linear",
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "showPoints": "auto",
-            "pointSize": 4,
-            "spanNulls": false,
-            "axisSoftMin": 0,
-            "gradientMode": "opacity"
-          },
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "id": 17,
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 39
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
       }
     }
   ],
-  "refresh": "1m",
+  "refresh": "10s",
   "schemaVersion": 39,
   "tags": [
     "uma-stable-match"
@@ -1625,16 +1330,13 @@
         "name": "app",
         "label": "App",
         "type": "query",
-        "description": "The Fly apps to show. A local Prometheus has no apps, so this stays empty there and every panel shows everything.",
+        "description": "The Fly apps to show. A local Prometheus has no apps, so this stays empty there.",
         "datasource": {
           "type": "prometheus",
           "uid": "${DS_PROMETHEUS}"
         },
-        "definition": "label_values(http_requests_total, app)",
-        "query": {
-          "query": "label_values(http_requests_total, app)",
-          "refId": "app"
-        },
+        "definition": "label_values({__name__=~\"http_requests_total|log_events_total|umamoe_requests_total\"}, app)",
+        "query": "label_values({__name__=~\"http_requests_total|log_events_total|umamoe_requests_total\"}, app)",
         "refresh": 2,
         "regex": "",
         "sort": 1,
@@ -1651,56 +1353,31 @@
         },
         "options": [],
         "hide": 0
-      },
-      {
-        "name": "container",
-        "label": "Container",
-        "type": "query",
-        "description": "On a Fly Machine with several containers, the containers that answer web requests. Empty elsewhere, which matches everything.",
-        "datasource": {
-          "type": "prometheus",
-          "uid": "${DS_PROMETHEUS}"
-        },
-        "definition": "label_values(http_requests_total{app=~\"$app\"}, container)",
-        "query": {
-          "query": "label_values(http_requests_total{app=~\"$app\"}, container)",
-          "refId": "container"
-        },
-        "refresh": 2,
-        "regex": "",
-        "sort": 1,
-        "multi": true,
-        "includeAll": true,
-        "current": {
-          "selected": true,
-          "text": [
-            "All"
-          ],
-          "value": [
-            "$__all"
-          ]
-        },
-        "options": [],
-        "hide": 2
       }
     ]
   },
   "time": {
-    "from": "now-6h",
+    "from": "now-1h",
     "to": "now"
   },
   "timepicker": {
     "refresh_intervals": [
+      "5s",
+      "10s",
       "30s",
       "1m",
       "5m",
       "15m",
-      "1h"
+      "30m",
+      "1h",
+      "2h",
+      "1d"
     ]
   },
   "timezone": "browser",
   "title": "Uma Stable Match: Overview",
   "uid": "uma-stable-match",
   "version": 1,
-  "weekStart": ""
+  "weekStart": null,
+  "description": "Searches, health at a glance, web traffic and logged errors."
 }

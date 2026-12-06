@@ -813,7 +813,7 @@ Keep the address private: `127.0.0.1:<port>` on its own. With Docker Compose, se
 | `redis_average_ttl_seconds` | gauge | | Redis's average TTL across the keys that have one |
 | `redis_memory_used_bytes`, `redis_memory_max_bytes` | gauge | | Memory Redis uses, and its `maxmemory` limit (`0` for none) |
 | `redis_expired_keys_total`, `redis_evicted_keys_total` | counter | | Keys that reached their TTL, and keys removed because Redis hit its memory limit |
-| `log_events_total` | counter | `level`: `warn` or `error`; `file`, `line`, `message`, `error` | Warnings and errors logged: where in the code (a panic counts at the line that panicked), the message, and the error it carried (its `error`, `umamoe_error`, `reason` or `panic` field). Messages and errors are cut at 160 characters. After 500 distinct label sets, new ones are counted together with the message `(too many different messages to list)` |
+| `log_events_total` | counter | `level`: `warn` or `error`; `file`, `line` | Warnings and errors logged, by where in the code they were logged. Other libraries' lines have an empty `file` and `line` |
 
 `scan_last_success_timestamp_seconds` and the `pool_*` and `detail_*` values are read from the server each time `/metrics` is requested. With Redis, the `redis_*` gauges come from one `INFO` call; the detail cache settles its pending work first, so `detail_cache_clubs` is exact. An app without `metrics_router` sets the same scan and `detail_*` values by calling `record_background` before rendering. Histograms use buckets from 1 ms to 1 hour. The `umamoe_*` metrics come from the uma.moe client; its [README](../umamoe-client/README.md#metrics) describes them in full.
 

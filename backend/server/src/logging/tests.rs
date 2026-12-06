@@ -189,100 +189,36 @@ async fn failed_umamoe_requests_are_logged_once_with_their_origin() {
     assert!(line["backtrace"].is_string());
 }
 
-fn count_logs(log: impl FnOnce()) -> String {
+#[test]
+fn warnings_and_errors_are_counted_by_where_they_were_logged() {
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
     let handle = recorder.handle();
     metrics::with_local_recorder(&recorder, || {
         let captured = Captured::default();
         let subscriber = subscriber(LogFormat::Json, EnvFilter::new("info"), captured, None);
-        tracing::subscriber::with_default(subscriber, log);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!("club refresh failed");
+            tracing::warn!(target: "hyper", "connection reset");
+            tracing::error!("scan failed");
+            tracing::info!("scan finished");
+        });
     });
-    handle.render()
-}
-
-fn counted_lines(rendered: &str) -> Vec<&str> {
-    rendered
-        .lines()
-        .filter(|line| line.starts_with("log_events_total{"))
-        .collect()
-}
-
-#[test]
-fn warnings_and_errors_are_counted_by_where_they_were_logged_and_what_they_said() {
-    let mut warned_at = 0;
-    let rendered = count_logs(|| {
-        let error = "timed out";
-        warned_at = line!() + 1;
-        tracing::warn!(%error, circle_id = 7, "club refresh failed");
-        tracing::warn!(target: "hyper", "connection reset");
-        tracing::error!(
-            umamoe_error = "database unavailable",
-            reason = "busy",
-            "scan failed"
-        );
-        tracing::info!("scan finished");
-    });
+    let rendered = handle.render();
+    let counted = |level: &str, file: &str| {
+        rendered
+            .lines()
+            .filter(|line| line.starts_with("log_events_total{"))
+            .filter(|line| line.contains(&format!(r#"level="{level}",file="{file}",line=""#)))
+            .filter_map(|line| {
+                let number = line.split(r#"line=""#).nth(1)?.split('"').next()?;
+                (file.is_empty() == number.is_empty()).then_some(line.ends_with(" 1"))
+            })
+            .filter(|&one| one)
+            .count()
+    };
     let here = "backend/server/src/logging/tests.rs";
-    let lines = counted_lines(&rendered);
-    assert_eq!(lines.len(), 3, "{rendered}");
-    assert!(lines.contains(&format!(
-        r#"log_events_total{{level="warn",file="{here}",line="{warned_at}",message="club refresh failed",error="timed out"}} 1"#
-    ).as_str()), "{rendered}");
-    // Other libraries' lines are counted with their file and line too.
-    assert!(lines.iter().any(
-        |line| line.contains(r#"message="connection reset",error="""#)
-            && line.contains(&format!(r#"file="{here}""#))
-    ));
-    // `umamoe_error` comes before `reason`.
-    assert!(lines.iter().any(|line| line.contains(r#"level="error""#)
-        && line.contains(r#"message="scan failed",error="database unavailable""#)));
+    assert_eq!(counted("warn", here), 1);
+    assert_eq!(counted("error", here), 1);
+    assert_eq!(counted("warn", ""), 1);
     assert!(!rendered.contains(r#"level="info""#));
-}
-
-#[test]
-fn panics_are_counted_at_the_line_that_panicked() {
-    let rendered = count_logs(|| {
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(log_panic));
-        let _ = std::panic::catch_unwind(|| panic!("made-up failure"));
-        std::panic::set_hook(previous);
-    });
-    let lines = counted_lines(&rendered);
-    assert_eq!(lines.len(), 1, "{rendered}");
-    assert!(lines[0].contains(r#"file="backend/server/src/logging/tests.rs""#));
-    assert!(lines[0].contains(r#"message="panicked",error="made-up failure""#));
-}
-
-#[test]
-fn long_messages_are_cut_short_on_one_line() {
-    let long = format!("first line\nthen {}", "x".repeat(400));
-    let rendered = count_logs(|| tracing::warn!(error = %long, "failed"));
-    let line = counted_lines(&rendered)[0];
-    let error = line
-        .split(r#"error=""#)
-        .nth(1)
-        .unwrap()
-        .split('"')
-        .next()
-        .unwrap();
-    assert!(error.starts_with("first line then x"));
-    assert_eq!(error.chars().count(), MAX_CHARS);
-    assert!(error.ends_with('…'));
-}
-
-#[test]
-fn varying_messages_stop_adding_label_sets_after_the_limit() {
-    let rendered = count_logs(|| {
-        for id in 0..MAX_DISTINCT + 20 {
-            tracing::warn!("club {id} failed");
-        }
-    });
-    let lines = counted_lines(&rendered);
-    assert_eq!(lines.len(), MAX_DISTINCT + 1);
-    assert!(lines.contains(
-        &format!(
-            r#"log_events_total{{level="warn",file="",line="",message="{TOO_MANY}",error=""}} 20"#
-        )
-        .as_str()
-    ));
 }
