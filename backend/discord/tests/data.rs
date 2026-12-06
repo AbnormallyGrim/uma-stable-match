@@ -112,3 +112,11 @@ async fn an_unreachable_data_service_is_an_error() {
     let trainers = TrainerStore::new(conn, secret()).with_data(data);
     assert!(trainers.linked(user_id()).await.is_err());
 }
+
+#[tokio::test]
+async fn without_redis_data_the_service_doesnt_keep_is_an_error() {
+    let data = pretend(FAILED_PRECONDITION).await;
+    let trainers = TrainerStore::new(None, secret()).with_data(data);
+    let error = trainers.linked(user_id()).await.unwrap_err();
+    assert!(matches!(error, StoreError::NoRedis), "{error:?}");
+}

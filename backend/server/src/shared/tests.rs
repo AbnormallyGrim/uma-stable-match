@@ -162,3 +162,15 @@ fn a_saved_scan_without_a_start_uses_when_it_was_listed() {
         serde_json::from_str(r#"{ "listed_at_ms": 1773824400000, "rows": [] }"#).unwrap();
     assert_eq!(saved.started(), at(2026, 3, 18, 9));
 }
+
+#[test]
+fn without_redis_trainer_ids_are_still_hashed() {
+    let secret = KeySecret::parse(SECRET).unwrap();
+    let cache = SharedCache::without_redis(secret.clone());
+    assert!(!cache.is_enabled());
+    assert_eq!(
+        cache.trainer_hash(123_456_789),
+        Some(trainer_digest(&secret, 123_456_789))
+    );
+    assert_eq!(SharedCache::none().trainer_hash(123_456_789), None);
+}

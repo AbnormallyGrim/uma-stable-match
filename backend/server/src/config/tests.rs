@@ -534,13 +534,19 @@ fn short_key_secrets_fail_without_echoing_them() {
 }
 
 #[test]
-fn key_secret_is_ignored_without_redis() {
+fn key_secret_is_read_without_redis() {
     let config = Config::from_lookup(lookup(&[
+        ("UMAMOE_API_KEY", "test-key"),
+        ("REDIS_KEY_SECRET", "made-up-secret-made-up-secret-0001"),
+    ]))
+    .unwrap();
+    assert!(config.redis_url.is_none() && config.redis_key_secret.is_some());
+    let error = Config::from_lookup(lookup(&[
         ("UMAMOE_API_KEY", "test-key"),
         ("REDIS_KEY_SECRET", "short"),
     ]))
-    .unwrap();
-    assert!(config.redis_key_secret.is_none());
+    .unwrap_err();
+    assert_eq!(error, ConfigError::InvalidRedisKeySecret);
 }
 
 #[test]
@@ -787,6 +793,28 @@ fn discord_needs_redis() {
         .collect();
     assert_eq!(
         Config::from_lookup(lookup(&vars)).unwrap_err(),
+        ConfigError::DiscordNeedsRedis
+    );
+}
+
+#[test]
+fn discord_runs_on_the_data_service_alone() {
+    let without_redis = |extra: &[(&'static str, &'static str)]| {
+        let mut vars: Vec<_> = discord_vars()
+            .into_iter()
+            .filter(|(name, _)| *name != "REDIS_URL")
+            .collect();
+        vars.extend_from_slice(&[
+            ("DATA_SERVICE_URL", "http://127.0.0.1:50051"),
+            ("DATA_SERVICE_TOKEN", "made-up-token-made-up-token-0001"),
+        ]);
+        vars.extend_from_slice(extra);
+        Config::from_lookup(lookup(&vars))
+    };
+    let config = without_redis(&[("TABLES", "clubs,discord,scans")]).unwrap();
+    assert!(config.discord.is_some() && config.redis_url.is_none());
+    assert_eq!(
+        without_redis(&[("TABLES", "clubs")]).unwrap_err(),
         ConfigError::DiscordNeedsRedis
     );
 }

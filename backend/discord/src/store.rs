@@ -156,6 +156,14 @@ pub enum StoreError {
     /// The data service answered with an error, by its gRPC code.
     #[error("data service error ({0})")]
     DataService(String),
+    /// The data service doesn't keep this data, and there's no Redis to keep it instead.
+    #[error("no Redis, and the data service doesn't keep this data")]
+    NoRedis,
+}
+
+/// The Redis connection, or [`StoreError::NoRedis`] without one.
+pub(crate) fn redis(conn: &Option<ConnectionManager>) -> Result<ConnectionManager, StoreError> {
+    conn.clone().ok_or(StoreError::NoRedis)
 }
 
 impl From<redis::RedisError> for StoreError {
@@ -167,7 +175,7 @@ impl From<redis::RedisError> for StoreError {
 /// The links between clubs and Discord servers. Cheap to clone.
 #[derive(Clone)]
 pub struct ClubStore {
-    conn: ConnectionManager,
+    conn: Option<ConnectionManager>,
     sealer: Sealer,
     dev_guild: Option<u64>,
     data: Option<DiscordData>,
@@ -180,10 +188,10 @@ impl std::fmt::Debug for ClubStore {
 }
 
 impl ClubStore {
-    /// A store using this connection, encrypting leaders' Discord IDs with a key from `secret`.
-    pub fn new(conn: ConnectionManager, secret: &KeySecret) -> Self {
+    /// A store using this Redis connection, or none when the data service keeps everything, encrypting leaders' Discord IDs with a key from `secret`.
+    pub fn new(conn: impl Into<Option<ConnectionManager>>, secret: &KeySecret) -> Self {
         Self {
-            conn,
+            conn: conn.into(),
             sealer: Sealer::new(secret),
             dev_guild: None,
             data: None,
@@ -219,7 +227,7 @@ impl ClubStore {
         let mut invocation = script.key(club_key(club_id));
         invocation.arg(club_id).arg(guild_id).arg(GUILD_PREFIX);
         let reply: Vec<String> = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         Ok(departure(&reply))
     }
@@ -236,7 +244,7 @@ impl ClubStore {
         let mut invocation = script.key(club_key(club_id));
         invocation.arg(club_id).arg(GUILD_PREFIX);
         let reply: Vec<String> = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         Ok(departure(&reply))
     }
@@ -282,7 +290,7 @@ impl ClubStore {
             invocation.arg(field).arg(value);
         }
         let changed: i64 = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         Ok(changed == 1)
     }
@@ -312,7 +320,7 @@ impl ClubStore {
                 .arg("problem");
         }
         let rows: Vec<(Option<String>, Option<String>, Option<String>)> = self
-            .run(pipeline.query_async(&mut self.conn.clone()))
+            .run(pipeline.query_async(&mut redis(&self.conn)?))
             .await?;
         Ok(rows
             .into_iter()
@@ -358,7 +366,7 @@ impl ClubStore {
                         .arg(club_key(club_id))
                         .arg("ticket_prefix")
                         .arg("ticket_name")
-                        .query_async(&mut self.conn.clone()),
+                        .query_async(&mut redis(&self.conn)?),
                 )
                 .await?;
             return Ok(Some(ClubRecord {
@@ -375,7 +383,7 @@ impl ClubStore {
             .run(
                 redis::cmd("HGETALL")
                     .arg(club_key(club_id))
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         Ok(parse_record(&self.sealer, club_id, &fields))
@@ -390,7 +398,7 @@ impl ClubStore {
             .run(
                 redis::cmd("SMEMBERS")
                     .arg(format!("{GUILD_PREFIX}{guild_id}"))
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         let mut clubs: Vec<u64> = members.iter().filter_map(|id| id.parse().ok()).collect();

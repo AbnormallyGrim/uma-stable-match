@@ -21,7 +21,7 @@ use crate::calendar::add_month;
 use crate::config::KeySecret;
 use crate::data::{from_data, proto, DiscordData};
 use crate::sealed::Sealer;
-use crate::store::StoreError;
+use crate::store::{redis, StoreError};
 use crate::token::random;
 use crate::trainer_store::applicant_hash;
 
@@ -189,7 +189,7 @@ pub enum Sent {
 /// Applications to clubs. Cheap to clone.
 #[derive(Clone)]
 pub struct ApplicationStore {
-    conn: ConnectionManager,
+    conn: Option<ConnectionManager>,
     secret: KeySecret,
     sealer: Sealer,
     data: Option<DiscordData>,
@@ -202,11 +202,11 @@ impl std::fmt::Debug for ApplicationStore {
 }
 
 impl ApplicationStore {
-    /// A store using this connection, hashing Discord IDs with `secret`.
-    pub fn new(conn: ConnectionManager, secret: KeySecret) -> Self {
+    /// A store using this Redis connection, or none when the data service keeps everything, hashing Discord IDs with `secret`.
+    pub fn new(conn: impl Into<Option<ConnectionManager>>, secret: KeySecret) -> Self {
         let sealer = Sealer::new(&secret);
         Self {
-            conn,
+            conn: conn.into(),
             secret,
             sealer,
             data: None,
@@ -292,7 +292,7 @@ impl ApplicationStore {
         for (field, value) in fields {
             call.arg(field).arg(value);
         }
-        let reply: i64 = self.run(call.invoke_async(&mut self.conn.clone())).await?;
+        let reply: i64 = self.run(call.invoke_async(&mut redis(&self.conn)?)).await?;
         Ok(match reply {
             0 => Sent::Saved(id),
             1 => Sent::Pending,
@@ -318,7 +318,7 @@ impl ApplicationStore {
             .key(applied_key(&hash, details.club))
             .key(format!("{DAY_PREFIX}{hash}"))
             .arg(&application.id);
-        let _: i64 = self.run(call.invoke_async(&mut self.conn.clone())).await?;
+        let _: i64 = self.run(call.invoke_async(&mut redis(&self.conn)?)).await?;
         Ok(())
     }
 
@@ -336,7 +336,7 @@ impl ApplicationStore {
         let script = Script::new(ATTACH);
         let mut call = script.key(app_key(id));
         call.arg(channel).arg(message);
-        let found: i64 = self.run(call.invoke_async(&mut self.conn.clone())).await?;
+        let found: i64 = self.run(call.invoke_async(&mut redis(&self.conn)?)).await?;
         Ok(found == 1)
     }
 
@@ -357,7 +357,7 @@ impl ApplicationStore {
         let script = Script::new(ANSWER);
         let mut call = script.key(app_key(id));
         call.arg(status.as_str()).arg(APPLIED_PREFIX);
-        let changed: i64 = self.run(call.invoke_async(&mut self.conn.clone())).await?;
+        let changed: i64 = self.run(call.invoke_async(&mut redis(&self.conn)?)).await?;
         Ok(changed == 1)
     }
 
@@ -374,7 +374,7 @@ impl ApplicationStore {
             .run(
                 redis::cmd("HGETALL")
                     .arg(app_key(id))
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         Ok(parse(&self.sealer, id, &fields))
@@ -420,7 +420,7 @@ impl ApplicationStore {
                     .arg(&key)
                     .arg(0)
                     .arg(-1)
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         if ids.is_empty() {
@@ -431,7 +431,7 @@ impl ApplicationStore {
             pipeline.cmd("HGETALL").arg(app_key(id));
         }
         let rows: Vec<HashMap<String, String>> = self
-            .run(pipeline.query_async(&mut self.conn.clone()))
+            .run(pipeline.query_async(&mut redis(&self.conn)?))
             .await?;
         let mut found = Vec::new();
         let mut expired = Vec::new();
@@ -449,7 +449,7 @@ impl ApplicationStore {
                     redis::cmd("ZREM")
                         .arg(&key)
                         .arg(&expired)
-                        .query_async(&mut self.conn.clone()),
+                        .query_async(&mut redis(&self.conn)?),
                 )
                 .await?;
         }

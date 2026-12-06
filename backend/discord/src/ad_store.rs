@@ -18,7 +18,7 @@ use tokio::time::timeout;
 use crate::config::KeySecret;
 use crate::data::{answer, from_data, proto, DiscordData, Unanswered};
 use crate::sealed::Sealer;
-use crate::store::StoreError;
+use crate::store::{redis, StoreError};
 use crate::trainer_store::applicant_hash;
 
 const AD_PREFIX: &str = "discord:ad:";
@@ -260,7 +260,7 @@ pub enum Invited {
 /// Ads for trainers looking for a club. Cheap to clone.
 #[derive(Clone)]
 pub struct AdStore {
-    conn: ConnectionManager,
+    conn: Option<ConnectionManager>,
     secret: KeySecret,
     sealer: Sealer,
     data: Option<DiscordData>,
@@ -273,11 +273,11 @@ impl std::fmt::Debug for AdStore {
 }
 
 impl AdStore {
-    /// A store using this connection, hashing Discord IDs with `secret`.
-    pub fn new(conn: ConnectionManager, secret: KeySecret) -> Self {
+    /// A store using this Redis connection, or none when the data service keeps everything, hashing Discord IDs with `secret`.
+    pub fn new(conn: impl Into<Option<ConnectionManager>>, secret: KeySecret) -> Self {
         let sealer = Sealer::new(&secret);
         Self {
-            conn,
+            conn: conn.into(),
             secret,
             sealer,
             data: None,
@@ -334,7 +334,7 @@ impl AdStore {
         for (field, value) in fields {
             call.arg(field).arg(value);
         }
-        let _: i64 = self.run(call.invoke_async(&mut self.conn.clone())).await?;
+        let _: i64 = self.run(call.invoke_async(&mut redis(&self.conn)?)).await?;
         self.get(ad.user)
             .await?
             .ok_or_else(|| StoreError::Redis("the ad was not found after it was saved".into()))
@@ -381,7 +381,7 @@ impl AdStore {
             .run(
                 redis::cmd("HGETALL")
                     .arg(ad_key(&id))
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         Ok(parse(&self.sealer, &id, &fields))
@@ -411,7 +411,7 @@ impl AdStore {
                     .arg("LIMIT")
                     .arg(0)
                     .arg(MAX_ON_BOARD)
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         // Ads that left the board stay stored for a renewal but aren't listed.
@@ -421,7 +421,7 @@ impl AdStore {
                     .arg(BOARD)
                     .arg("-inf")
                     .arg(now)
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         if ids.is_empty() {
@@ -432,7 +432,7 @@ impl AdStore {
             pipeline.cmd("HGETALL").arg(ad_key(id));
         }
         let rows: Vec<HashMap<String, String>> = self
-            .run(pipeline.query_async(&mut self.conn.clone()))
+            .run(pipeline.query_async(&mut redis(&self.conn)?))
             .await?;
         let mut found = Vec::new();
         let mut gone = Vec::new();
@@ -450,7 +450,7 @@ impl AdStore {
                     redis::cmd("ZREM")
                         .arg(BOARD)
                         .arg(&gone)
-                        .query_async(&mut self.conn.clone()),
+                        .query_async(&mut redis(&self.conn)?),
                 )
                 .await?;
         }
@@ -477,7 +477,7 @@ impl AdStore {
         let script = Script::new(INVITE);
         let mut call = script.key(ad_key(id));
         call.arg(club).arg(unix_now()).arg(MAX_INVITES);
-        let reply: i64 = self.run(call.invoke_async(&mut self.conn.clone())).await?;
+        let reply: i64 = self.run(call.invoke_async(&mut redis(&self.conn)?)).await?;
         Ok(match reply {
             0 => Invited::Sent,
             1 => Invited::Gone,
@@ -502,7 +502,7 @@ impl AdStore {
                 redis::cmd("HDEL")
                     .arg(ad_key(&id))
                     .arg(format!("{INVITE_FIELD}{club}"))
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         Ok(removed == 1)
@@ -524,7 +524,7 @@ impl AdStore {
             .arg(BOARD)
             .arg(&id);
         let (deleted, _): (i64, i64) = self
-            .run(pipeline.query_async(&mut self.conn.clone()))
+            .run(pipeline.query_async(&mut redis(&self.conn)?))
             .await?;
         Ok(deleted == 1)
     }

@@ -24,7 +24,7 @@ use tokio::time::timeout;
 
 use crate::config::KeySecret;
 use crate::data::{from_data, proto, DiscordData};
-use crate::store::StoreError;
+use crate::store::{redis, StoreError};
 
 const TRAINER_PREFIX: &str = "discord:trainer:";
 const APPLICANT_PREFIX: &str = "discord:applicant:";
@@ -290,7 +290,7 @@ impl DueCheck {
 /// The links between Discord users and the trainer IDs they own. Cheap to clone.
 #[derive(Clone)]
 pub struct TrainerStore {
-    conn: ConnectionManager,
+    conn: Option<ConnectionManager>,
     secret: KeySecret,
     checks: std::sync::Arc<str>,
     data: Option<DiscordData>,
@@ -303,10 +303,10 @@ impl std::fmt::Debug for TrainerStore {
 }
 
 impl TrainerStore {
-    /// A store using this connection, hashing Discord IDs with `secret`.
-    pub fn new(conn: ConnectionManager, secret: KeySecret) -> Self {
+    /// A store using this Redis connection, or none when the data service keeps everything, hashing Discord IDs with `secret`.
+    pub fn new(conn: impl Into<Option<ConnectionManager>>, secret: KeySecret) -> Self {
         Self {
-            conn,
+            conn: conn.into(),
             secret,
             checks: CHECKS.into(),
             data: None,
@@ -359,7 +359,7 @@ impl TrainerStore {
             .key(format!("{PENDING_SET_PREFIX}{hash}"));
         invocation.arg(key).arg(KEY_LIFETIME.as_secs()).arg(trainer);
         let started: Option<(String, i64)> = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         Ok(started.map(|(key, expires_in)| Pending {
             key,
@@ -388,7 +388,7 @@ impl TrainerStore {
         self.run(
             redis::cmd("GET")
                 .arg(pending_key(hash, trainer))
-                .query_async(&mut self.conn.clone()),
+                .query_async(&mut redis(&self.conn)?),
         )
         .await
     }
@@ -418,7 +418,7 @@ impl TrainerStore {
             .run(
                 redis::cmd("SMEMBERS")
                     .arg(format!("{PENDING_SET_PREFIX}{hash}"))
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         let mut found = Vec::new();
@@ -437,7 +437,7 @@ impl TrainerStore {
                         .cmd("HGET")
                         .arg(check_key(&hash, trainer))
                         .arg("until")
-                        .query_async(&mut self.conn.clone()),
+                        .query_async(&mut redis(&self.conn)?),
                 )
                 .await?;
             if let Some(key) = pending {
@@ -478,7 +478,7 @@ impl TrainerStore {
             .key(&*self.checks);
         invocation.arg(trainer).arg(due.member()).arg(TAKEN_PREFIX);
         let _: i64 = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         Ok(())
     }
@@ -530,7 +530,7 @@ impl TrainerStore {
             .arg(NAMES_PREFIX)
             .arg(name);
         let linked: i64 = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         Ok(if linked == 1 {
             LinkOutcome::Linked
@@ -557,7 +557,7 @@ impl TrainerStore {
             .key(format!("{NAMES_PREFIX}{hash}"));
         invocation.arg(&hash).arg(trainer);
         let owned: i64 = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         Ok(owned == 1)
     }
@@ -593,7 +593,7 @@ impl TrainerStore {
             .run(
                 redis::cmd("SMEMBERS")
                     .arg(format!("{APPLICANT_PREFIX}{hash}"))
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         let mut trainers: Vec<u64> = members.iter().filter_map(|id| id.parse().ok()).collect();
@@ -606,7 +606,7 @@ impl TrainerStore {
                 redis::cmd("HMGET")
                     .arg(format!("{NAMES_PREFIX}{hash}"))
                     .arg(&trainers)
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         Ok(trainers
@@ -637,7 +637,7 @@ impl TrainerStore {
             .key(format!("{PENDING_SET_PREFIX}{hash}"));
         invocation.arg(&hash).arg(TRAINER_PREFIX);
         let _: i64 = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         // Pending keys are named by trainer ID, so they're found by scanning.
         let pattern = format!("{PENDING_PREFIX}{hash}:*");
@@ -651,7 +651,7 @@ impl TrainerStore {
                         .arg(&pattern)
                         .arg("COUNT")
                         .arg(100)
-                        .query_async(&mut self.conn.clone()),
+                        .query_async(&mut redis(&self.conn)?),
                 )
                 .await?;
             for key in &keys {
@@ -686,7 +686,7 @@ impl TrainerStore {
                     .arg(check_key(&self.hash(user), trainer))
                     .arg("state")
                     .arg("until")
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         Ok(state.and_then(|state| CheckState::parse(&state, until)))
@@ -726,7 +726,7 @@ impl TrainerStore {
             .arg(due.member())
             .arg(until.saturating_sub(next) + 60 + OUTCOME_LIFETIME);
         let begun: i64 = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         Ok(begun == 1)
     }
@@ -757,7 +757,7 @@ impl TrainerStore {
         let mut invocation = script.key(&*self.checks);
         invocation.arg(now).arg(now + lease).arg(CLAIM_BATCH);
         let members: Vec<String> = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         Ok(members.iter().filter_map(|m| DueCheck::parse(m)).collect())
     }
@@ -781,7 +781,7 @@ impl TrainerStore {
                     .arg(check_key(&due.hash, due.trainer))
                     .arg("state")
                     .arg("until")
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         Ok(match (state.as_deref(), until) {
@@ -806,7 +806,7 @@ impl TrainerStore {
                 .arg(&*self.checks)
                 .arg(next)
                 .arg(due.member())
-                .query_async::<i64>(&mut self.conn.clone()),
+                .query_async::<i64>(&mut redis(&self.conn)?),
         )
         .await?;
         Ok(())
@@ -848,7 +848,7 @@ impl TrainerStore {
                 pipe.cmd("DEL").arg(&key);
             }
         }
-        self.run(pipe.query_async::<()>(&mut self.conn.clone()))
+        self.run(pipe.query_async::<()>(&mut redis(&self.conn)?))
             .await
     }
 
@@ -870,7 +870,7 @@ impl TrainerStore {
         let mut invocation = script.key(hits_key(action, &hash));
         invocation.arg(WINDOW);
         let (count, ttl): (i64, i64) = self
-            .run(invocation.invoke_async(&mut self.conn.clone()))
+            .run(invocation.invoke_async(&mut redis(&self.conn)?))
             .await?;
         Ok((count > action.per_hour()).then(|| ttl.max(1) as u64))
     }

@@ -95,6 +95,11 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
             tracing::info!("using Redis as a shared cache");
             shared
         }
+        // The data service keeps everything: trainer IDs are still hashed with the key secret.
+        (None, Some(secret)) if config.data_service.is_some() => {
+            tracing::info!("no Redis: using the data service alone");
+            SharedCache::without_redis(secret.clone())
+        }
         _ => {
             tracing::warn!("REDIS_URL isn't set, so there are no clubs to serve");
             SharedCache::none()
@@ -204,23 +209,25 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
     }
     let (discord_routes, applications) = match &config.discord {
         Some(discord) => {
-            let url = config
-                .redis_url
-                .as_ref()
-                .expect("Discord settings need REDIS_URL");
-            let conn = tokio::time::timeout(Duration::from_secs(5), async {
-                ConnectionManager::new(redis::Client::open(url.expose())?).await
-            })
-            .await
-            .map_err(|_| RunError::DiscordStore("timed out".into()))?
-            .map_err(|e| RunError::DiscordStore(format!("{:?}", e.kind())))?;
+            // Without Redis, the data service keeps the bot's data (the config checks `TABLES`).
+            let conn = match &config.redis_url {
+                Some(url) => Some(
+                    tokio::time::timeout(Duration::from_secs(5), async {
+                        ConnectionManager::new(redis::Client::open(url.expose())?).await
+                    })
+                    .await
+                    .map_err(|_| RunError::DiscordStore("timed out".into()))?
+                    .map_err(|e| RunError::DiscordStore(format!("{:?}", e.kind())))?,
+                ),
+                None => None,
+            };
             let secret = config
                 .redis_key_secret
                 .as_ref()
                 .and_then(|secret| DiscordKeySecret::parse(secret.expose()))
                 .expect("Discord settings need REDIS_KEY_SECRET");
             // With `TABLES` having `discord`, the bot's data is kept in the data service, and Redis
-            // for the calls it refuses.
+            // for the calls it refuses, if there is Redis.
             let data = match (&config.data_service, config.discord_tables) {
                 (Some(data), true) => {
                     tracing::info!("keeping the Discord bot's data in the data service");
