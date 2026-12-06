@@ -118,6 +118,8 @@ src/lib/stats.ts              Comfortable fits and typical place, from the resul
 src/lib/ClubCard.svelte       One top pick
 src/lib/MembersLink.svelte    "See how you fit" button to a club page, noting the search for "Back to search"
 src/lib/ClubTags.svelte       A club's rank, trend, open spots and tags, on cards and the club page
+src/lib/ClubComment.svelte    A club's description, with its Discord invites as cleaned-up links
+src/lib/links.ts              Finding Discord invites in a club description, fullwidth ones too
 src/lib/Dropdown.svelte       A themed single-choice dropdown, used for playstyle
 src/lib/YourClub.svelte       The trainer's own club, compared with the top pick
 src/lib/TierBadge.svelte      Tier icon, with a fallback for unknown tiers

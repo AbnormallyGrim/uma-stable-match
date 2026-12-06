@@ -8,6 +8,7 @@
 <script lang="ts">
   import type { Club } from './api';
   import { applyUrl } from './applications';
+  import ClubComment from './ClubComment.svelte';
   import ClubTags from './ClubTags.svelte';
   import DiscordIcon from './DiscordIcon.svelte';
   import MembersLink from './MembersLink.svelte';
@@ -64,7 +65,7 @@
 
   <div class="details">
     {#if club.comment}
-      <p class="comment">{club.comment}</p>
+      <p class="comment"><ClubComment text={club.comment} /></p>
     {/if}
 
     <dl class="stats">
