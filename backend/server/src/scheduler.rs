@@ -38,7 +38,7 @@ pub async fn follow_scans(
             match shared.scan_turn(&config).await {
                 ScanTurn::Unavailable => {
                     count_turn("unavailable");
-                    tracing::warn!("Redis isn't answering; keeping the current club pool");
+                    tracing::warn!("the scan turn didn't answer; keeping the current club pool");
                     FOLLOW_RETRY
                 }
                 ScanTurn::Wait { progress } => {
