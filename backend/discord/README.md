@@ -381,3 +381,15 @@ Asking for a key for an ID the person already owns is a 409 as well, and asking 
 | `discord:hits:{action}:{hash}` | Attempts this hour |
 
 Linking needs the app set up with `Discord::with_trainer_links(TrainerLinks::new(store, lookup))`; without it the routes aren't served. Results are counted in `discord_trainer_links_total`, labelled by `result` (`linked`, `mismatch`, `not_found`, `too_many`, `rate_limited`, `unavailable`, and `gave_up` when a background check ends without the key). Each look counts, the background ones included.
+
+## The data service
+
+With `TABLES` having `discord` and `DATA_SERVICE_URL` set, every store (`with_data`) keeps its data in the data service, over gRPC ([`proto/discord.proto`](../../proto/discord.proto)). The stores still hash Discord IDs and seal the ones they need back, so the data service never sees them.
+
+| The data service | What the store does |
+|---|---|
+| Answers | Uses its answer |
+| Says FAILED_PRECONDITION: it doesn't keep the bot's data | Uses Redis, as without it; with no Redis (`new(None, …)`), returns `StoreError::NoRedis` |
+| Fails, times out (5 seconds) or can't be reached | Returns a `StoreError`, as for a Redis error |
+
+Redis is optional once the data service keeps the bot's data: the server then runs the bot with no `REDIS_URL`, only `REDIS_KEY_SECRET` for the hashes and seals. `discord_data_requests_total{call, outcome}` counts the calls, with `outcome` `ok`, `not_kept` or `error`.

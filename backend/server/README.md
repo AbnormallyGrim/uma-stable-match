@@ -43,15 +43,15 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 | `FRONTEND_DIR` | none | Built frontend to serve, such as `frontend/dist`. Unset, the server serves only the API |
 | `SITE_HOST` | none | Host name to serve a static website on, such as `example.com`. Set it with `SITE_DIR`. See [Serving the website](#serving-the-website) |
 | `SITE_DIR` | none | Required with `SITE_HOST`: the website's files, with an `index.html` |
-| `REDIS_URL` | none | A `redis://` or `rediss://` URL of the Redis that holds the published scans and stored clubs. Unset, there are no clubs to serve. See [Shared cache](#shared-cache) |
-| `REDIS_KEY_SECRET` | none | Required with `REDIS_URL`: at least 32 characters, the same on every instance. Keys the hash that replaces trainer IDs in Redis |
+| `REDIS_URL` | none | A `redis://` or `rediss://` URL of the Redis that holds the published scans and stored clubs. Unset, there are no clubs to serve, unless the data service keeps them (`DATA_SERVICE_URL` and `TABLES`, with `REDIS_KEY_SECRET`). See [Shared cache](#shared-cache) |
+| `REDIS_KEY_SECRET` | none | Required with `REDIS_URL`: at least 32 characters, the same on every instance. Keys the hash that replaces trainer IDs in Redis and the data service, and Discord IDs. Read without `REDIS_URL` too, for running on the data service alone |
 | `DATA_SERVICE_URL` | none | An `http://` or `https://` URL of the data service, asked for clubs before Redis and sent every club written to Redis. Set with `DATA_SERVICE_TOKEN`. Unset, clubs come from Redis only. See [Data service](#data-service) |
 | `DATA_SERVICE_TOKEN` | none | Required with `DATA_SERVICE_URL`: at least 32 characters, the token the data service checks |
 | `TABLES` | none | A comma-separated list. `clubs` keeps clubs, medians, priors and paces in the data service: read and written there, and in Redis only when it doesn't answer; see [Club data in the data service](#club-data-in-the-data-service). `discord` keeps the Discord bot's data there; see [the Discord README](../discord/README.md#the-data-service). `scans` reads the published scans from it; see [Following scans](#following-scans). Needs `DATA_SERVICE_URL` |
 | `TURNSTILE_SITE_KEY` | none | Cloudflare Turnstile's public site key, which the web app uses to show the challenge. Set it with the next two to turn on the [human check](#human-check). Unset, the check is off |
 | `TURNSTILE_SECRET_KEY` | none | Required with `TURNSTILE_SITE_KEY`: Turnstile's secret key |
 | `TOKEN_SIGNING_KEY` | none | Required with `TURNSTILE_SITE_KEY` and with `DISCORD_APP_ID`: at least 32 characters, the same on every instance. Signs the tokens the human check issues and Discord's sign-in cookies |
-| `DISCORD_APP_ID` | none | The Discord application's ID. Set it with the next three to turn on [Discord applications](#discord-applications). Needs `REDIS_URL`. Unset, they're off |
+| `DISCORD_APP_ID` | none | The Discord application's ID. Set it with the next three to turn on [Discord applications](#discord-applications). Needs `REDIS_URL`, or `TABLES` with `discord`, and `REDIS_KEY_SECRET`. Unset, they're off |
 | `DISCORD_PUBLIC_KEY` | none | Required with `DISCORD_APP_ID`: the application's public key, 64 hex characters, which checks that interactions come from Discord |
 | `DISCORD_BOT_TOKEN` | none | Required with `DISCORD_APP_ID`: the bot's token |
 | `DISCORD_CLIENT_SECRET` | none | Required with `DISCORD_APP_ID`: the application's OAuth2 client secret |
@@ -707,7 +707,7 @@ Setting them before that version is live makes every search fail with `401`. To 
 
 Club applications go through Discord: the server answers Discord's interactions endpoint, offers Sign in with Discord, lets a club opt in, lets a player link a trainer ID to their Discord ID, and lets a linked player apply to a club that opted in. With `DISCORD_APP_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET`, `TOKEN_SIGNING_KEY` and `PUBLIC_URL` set, it serves `POST /discord/interactions` and the [sign-in routes](../discord/README.md#sign-in-with-discord) from the [`uma-stable-match-discord`](../discord/README.md) crate, behind the same security headers, time limit and panic handling as the API. Unset, the path isn't served and nothing else changes.
 
-Discord's data is kept in Redis, so these settings need `REDIS_URL`: which club is linked to which Discord server (`discord:club:{id}` and `discord:guild:{id}`), without a TTL so eviction never removes it. The server finds a club's description through its club details cache, and a trainer's profile comment through its source.
+Discord's data is kept in Redis, or in the data service with `TABLES` having `discord` (see [the Discord README](../discord/README.md#the-data-service)), so these settings need one of them: which club is linked to which Discord server (`discord:club:{id}` and `discord:guild:{id}`), without a TTL so eviction never removes it. The server finds a club's description through its club details cache, and a trainer's profile comment through its source.
 
 To set it up:
 

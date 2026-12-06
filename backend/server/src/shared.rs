@@ -95,6 +95,8 @@ pub struct SharedCache {
     // The data service, when it keeps the published scans (`TABLES=scans`): they're read there,
     // and from Redis only when it doesn't answer.
     scans: Option<DataService>,
+    // The key secret without Redis, so trainer IDs are still hashed for the data service.
+    secret: Option<Arc<KeySecret>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -195,6 +197,16 @@ impl SharedCache {
         Self::default()
     }
 
+    /// A shared cache with no Redis, for when the data service keeps everything: values go only
+    /// where [`SharedCache::with_club_tables`] and [`SharedCache::with_scan_tables`] send them,
+    /// and trainer IDs are hashed with `secret` as with Redis.
+    pub fn without_redis(secret: KeySecret) -> Self {
+        Self {
+            secret: Some(Arc::new(secret)),
+            ..Self::default()
+        }
+    }
+
     /// Connects to Redis and checks it answers, within 5 seconds. Later failures don't end the
     /// connection: calls count as misses while it reconnects.
     pub async fn connect(url: &RedisUrl, secret: KeySecret) -> Result<Self, SharedCacheError> {
@@ -220,6 +232,7 @@ impl SharedCache {
             }),
             tables: None,
             scans: None,
+            secret: None,
         })
     }
 
@@ -249,7 +262,10 @@ impl SharedCache {
     /// The keyed hash standing in for a trainer ID, or `None` without Redis's key secret.
     pub(crate) fn trainer_hash(&self, viewer_id: u64) -> Option<String> {
         match &self.backend {
-            Backend::None => None,
+            Backend::None => self
+                .secret
+                .as_ref()
+                .map(|secret| trainer_digest(secret, viewer_id)),
             Backend::Redis(redis) => Some(trainer_digest(&redis.secret, viewer_id)),
         }
     }

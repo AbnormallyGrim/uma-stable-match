@@ -15,7 +15,7 @@ use tokio::time::timeout;
 use crate::auth::MAX_SESSION_AGE;
 use crate::config::KeySecret;
 use crate::data::{from_data, proto, DiscordData};
-use crate::store::StoreError;
+use crate::store::{redis, StoreError};
 use crate::trainer_store::applicant_hash;
 
 const REVOKED_PREFIX: &str = "discord:session:revoked:";
@@ -25,7 +25,7 @@ const LIMIT: Duration = Duration::from_secs(5);
 /// Sessions ended before they expire. Cheap to clone.
 #[derive(Clone)]
 pub struct SessionStore {
-    conn: ConnectionManager,
+    conn: Option<ConnectionManager>,
     secret: KeySecret,
     data: Option<DiscordData>,
 }
@@ -37,10 +37,10 @@ impl std::fmt::Debug for SessionStore {
 }
 
 impl SessionStore {
-    /// A store using this connection, hashing Discord IDs with `secret`.
-    pub fn new(conn: ConnectionManager, secret: KeySecret) -> Self {
+    /// A store using this Redis connection, or none when the data service keeps everything, hashing Discord IDs with `secret`.
+    pub fn new(conn: impl Into<Option<ConnectionManager>>, secret: KeySecret) -> Self {
         Self {
-            conn,
+            conn: conn.into(),
             secret,
             data: None,
         }
@@ -69,7 +69,7 @@ impl SessionStore {
                 .arg(1)
                 .arg("EX")
                 .arg(left)
-                .query_async::<()>(&mut self.conn.clone()),
+                .query_async::<()>(&mut redis(&self.conn)?),
         )
         .await
     }
@@ -92,7 +92,7 @@ impl SessionStore {
                 .arg(now)
                 .arg("EX")
                 .arg(MAX_SESSION_AGE.as_secs())
-                .query_async::<()>(&mut self.conn.clone()),
+                .query_async::<()>(&mut redis(&self.conn)?),
         )
         .await
     }
@@ -114,7 +114,7 @@ impl SessionStore {
                 redis::cmd("MGET")
                     .arg(revoked_key(token))
                     .arg(self.ended_key(user))
-                    .query_async(&mut self.conn.clone()),
+                    .query_async(&mut redis(&self.conn)?),
             )
             .await?;
         Ok(revoked.is_none() && ended.is_none_or(|ended| started >= ended))

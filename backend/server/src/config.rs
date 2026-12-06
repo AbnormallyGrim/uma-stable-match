@@ -116,8 +116,8 @@ pub struct Config {
     pub website: Option<Website>,
     /// Redis to share caches with other instances, from `REDIS_URL`. `None` keeps everything local.
     pub redis_url: Option<RedisUrl>,
-    /// Secret for hashing trainer IDs in Redis keys, from `REDIS_KEY_SECRET`. Set whenever
-    /// `redis_url` is.
+    /// Secret for hashing trainer IDs and Discord IDs, from `REDIS_KEY_SECRET`. Set whenever
+    /// `redis_url` is, and without it when the data service keeps the data.
     pub redis_key_secret: Option<KeySecret>,
     /// The data service, asked for clubs before Redis, from `DATA_SERVICE_URL` and
     /// `DATA_SERVICE_TOKEN`. `None` reads Redis only.
@@ -216,8 +216,9 @@ pub enum ConfigError {
         "DISCORD_PUBLIC_KEY must be the application's public key: 64 hex characters, got {0:?}"
     )]
     InvalidDiscordPublicKey(String),
-    /// Discord is configured without `REDIS_URL`, where its data is kept.
-    #[error("Discord applications need REDIS_URL: their data is kept in Redis")]
+    /// Discord is configured with nowhere to keep its data: neither `REDIS_URL` nor `TABLES`
+    /// having `discord`, or without `REDIS_KEY_SECRET`.
+    #[error("Discord applications need REDIS_URL, or TABLES with discord, and REDIS_KEY_SECRET: their data is kept there")]
     DiscordNeedsRedis,
     /// Discord is configured without `TOKEN_SIGNING_KEY`, which signs its sign-in cookies.
     #[error("Discord applications need TOKEN_SIGNING_KEY: it signs the sign-in cookies")]
@@ -421,9 +422,9 @@ impl Config {
             Some(value) => Some(RedisUrl::parse(&value).ok_or(ConfigError::InvalidRedisUrl)?),
         };
         let redis_key_secret = match (&redis_url, get("REDIS_KEY_SECRET")) {
-            (None, _) => None,
+            (None, None) => None,
             (Some(_), None) => return Err(ConfigError::MissingRedisKeySecret),
-            (Some(_), Some(value)) => {
+            (_, Some(value)) => {
                 Some(KeySecret::parse(&value).ok_or(ConfigError::InvalidRedisKeySecret)?)
             }
         };
@@ -459,9 +460,6 @@ impl Config {
         ) {
             (None, None, None, None) => None,
             (Some(app_id), Some(public_key), Some(token), Some(secret)) => {
-                if redis_url.is_none() {
-                    return Err(ConfigError::DiscordNeedsRedis);
-                }
                 let key = signing_key
                     .as_deref()
                     .ok_or(ConfigError::DiscordNeedsSigningKey)?;
@@ -524,6 +522,10 @@ impl Config {
                     _ => return Err(ConfigError::InvalidTables(tables)),
                 }
             }
+        }
+        let discord_kept = redis_url.is_some() || discord_tables;
+        if discord.is_some() && (!discord_kept || redis_key_secret.is_none()) {
+            return Err(ConfigError::DiscordNeedsRedis);
         }
         let metrics_addr = match get("METRICS_ADDR") {
             None => None,
