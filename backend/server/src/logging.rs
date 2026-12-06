@@ -101,7 +101,7 @@ where
         tracing_subscriber::registry()
             .with(filter)
             .with(lines)
-            .with(CountProblems)
+            .with(CountProblems::default())
             .with(sentry_layers())
             .with(export_spans(tracer)),
     )
@@ -134,9 +134,32 @@ where
     })
 }
 
-/// Counts every warning and error as `log_events_total`, by level and the file and line that logged
-/// it. Other crates' lines are counted without a file or line, so the label set stays small.
-struct CountProblems;
+/// Counts every warning and error as `log_events_total`, by level, the file and line that logged
+/// it, its message and the error it carried (the `error`, `umamoe_error`, `reason` or `panic`
+/// field), so a dashboard can say what went wrong as well as where. A panic is counted at the line
+/// that panicked. Long values are cut short, and once [`MAX_DISTINCT`] different label sets have
+/// been counted, new ones are counted together under [`TOO_MANY`], so a message that varies, such
+/// as one holding an ID, can't grow the metric without limit.
+#[derive(Default)]
+struct CountProblems {
+    seen: std::sync::Mutex<std::collections::HashSet<Problem>>,
+}
+
+/// Most distinct label sets [`CountProblems`] keeps.
+const MAX_DISTINCT: usize = 500;
+/// Longest message or error kept, in characters.
+const MAX_CHARS: usize = 160;
+/// The message counted once [`MAX_DISTINCT`] is reached.
+const TOO_MANY: &str = "(too many different messages to list)";
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Problem {
+    level: &'static str,
+    file: String,
+    line: String,
+    message: String,
+    error: String,
+}
 
 impl<S: Subscriber> Layer<S> for CountProblems {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
@@ -146,20 +169,104 @@ impl<S: Subscriber> Layer<S> for CountProblems {
             Level::WARN => "warn",
             _ => return,
         };
-        let (file, line) = if metadata.target().starts_with("uma_stable_match") {
-            (
-                metadata.file().unwrap_or_default(),
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        let (file, line) = match fields.location.as_deref().and_then(|l| l.rsplit_once(':')) {
+            Some((file, line)) => (file.to_owned(), line.to_owned()),
+            None => (
+                metadata.file().unwrap_or_default().to_owned(),
                 metadata
                     .line()
                     .map(|line| line.to_string())
                     .unwrap_or_default(),
-            )
-        } else {
-            ("", String::new())
+            ),
         };
-        metrics::counter!("log_events_total", "level" => level, "file" => file, "line" => line)
-            .increment(1);
+        let mut problem = Problem {
+            level,
+            file,
+            line,
+            message: shorten(&fields.message),
+            error: shorten(&fields.error),
+        };
+        {
+            let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            if !seen.contains(&problem) {
+                if seen.len() < MAX_DISTINCT {
+                    seen.insert(problem.clone());
+                } else {
+                    problem.file.clear();
+                    problem.line.clear();
+                    problem.message = TOO_MANY.to_owned();
+                    problem.error.clear();
+                }
+            }
+        }
+        let Problem {
+            level,
+            file,
+            line,
+            message,
+            error,
+        } = problem;
+        metrics::counter!(
+            "log_events_total",
+            "level" => level,
+            "file" => file,
+            "line" => line,
+            "message" => message,
+            "error" => error
+        )
+        .increment(1);
     }
+}
+
+/// The fields of an event that [`CountProblems`] labels it with.
+#[derive(Default)]
+struct Fields {
+    message: String,
+    /// The first of `error`, `umamoe_error`, `reason` and `panic` found, by that order.
+    error: String,
+    error_rank: usize,
+    location: Option<String>,
+}
+
+impl Fields {
+    fn keep(&mut self, name: &str, value: String) {
+        const ERRORS: [&str; 4] = ["error", "umamoe_error", "reason", "panic"];
+        match name {
+            "message" => self.message = value,
+            "location" => self.location = Some(value),
+            _ => {
+                if let Some(rank) = ERRORS.iter().position(|e| *e == name) {
+                    if self.error.is_empty() || rank < self.error_rank {
+                        self.error = value;
+                        self.error_rank = rank;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl tracing::field::Visit for Fields {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        self.keep(field.name(), value.to_owned());
+    }
+
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.keep(field.name(), format!("{value:?}"));
+    }
+}
+
+/// One line, at most [`MAX_CHARS`] characters, ending in `…` when cut.
+fn shorten(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX_CHARS {
+        return line;
+    }
+    let mut short: String = line.chars().take(MAX_CHARS - 1).collect();
+    short.push('…');
+    short
 }
 
 #[cfg(test)]
