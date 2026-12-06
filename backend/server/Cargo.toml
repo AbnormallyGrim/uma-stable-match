@@ -22,7 +22,7 @@ dotenvy = "0.15"
 fastrand = "2"
 governor = "0.10"
 humantime = "2"
-metrics = "0.24"
+metrics = "0.25"
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
 moka = { version = "0.12", features = ["future"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }

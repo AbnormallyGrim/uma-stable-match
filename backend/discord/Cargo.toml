@@ -18,7 +18,7 @@ ed25519-dalek = "3"
 getrandom = "0.4"
 hmac = "0.13"
 prost = "0.14"
-metrics = "0.24"
+metrics = "0.25"
 redis = { version = "1.7", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
