@@ -18,6 +18,7 @@ export const en = {
 
   'nav.releases': "What's new",
   'nav.more': 'More options',
+  'nav.feedback': 'Send feedback',
   'modal.close': 'Close',
 
   'releases.title': "What's new",
@@ -465,6 +466,38 @@ export const en = {
   'footer.kofi': 'Buy me a carrot',
   'footer.carats': 'Free carats',
   'footer.support': 'Optional tips help cover hosting. Every feature stays free.',
+
+  'feedback.title': 'Send feedback',
+  'feedback.intro': 'Found a bug or have an idea? Let us know!',
+  'feedback.kind': 'Kind of feedback',
+  'feedback.bug': 'Bug',
+  'feedback.idea': 'Idea',
+  'feedback.feedback': 'Feedback',
+  'feedback.rating': 'How was your experience?',
+  'feedback.ratingHint': 'Tap a face',
+  'feedback.rating1': 'Very dissatisfied',
+  'feedback.rating2': 'Dissatisfied',
+  'feedback.rating3': 'Neutral',
+  'feedback.rating4': 'Satisfied',
+  'feedback.rating5': 'Very satisfied',
+  'feedback.message': 'Your message',
+  'feedback.messageOptional': 'Your message (optional)',
+  'feedback.placeholder': 'Drop us your feedback or suggestions',
+  'feedback.left': ({ n }: { n: number }) => `${n} ${plural(n, 'character', 'characters')} left`,
+  'feedback.signedIn': ({ name }: { name: string }) =>
+    `Signed in as ${name}. Your Discord name is sent with your message.`,
+  'feedback.anonymous': 'Sent without your name.',
+  'feedback.limit': 'You can send one message an hour.',
+  'feedback.send': 'Send',
+  'feedback.sending': 'Sending…',
+  'feedback.cancel': 'Cancel',
+  'feedback.sent': 'Thanks! Your feedback was sent.',
+  'feedback.tooSoon': ({ minutes }: { minutes: number }) =>
+    `You can send one message an hour. Try again in ${minutes} ${plural(minutes, 'minute', 'minutes')}.`,
+  'feedback.busy': 'A lot of feedback is coming in right now. Try again later.',
+  'feedback.checkFailed': 'The check that you’re a person failed. Try again.',
+  'feedback.failed': 'We couldn’t send it. Try again in a moment.',
+  'feedback.website': 'Leave this empty',
   'footer.unofficial':
     "Uma Stable Match is an <strong>unofficial, non-commercial fan tool</strong>. It isn't affiliated with, endorsed by or sponsored by uma.moe or Cygames, Inc.",
   'footer.data':

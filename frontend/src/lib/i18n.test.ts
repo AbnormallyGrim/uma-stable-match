@@ -83,6 +83,7 @@ const SAMPLE = {
   page: 2,
   pages: 3,
   club: 'Example',
+  minutes: 30,
 } as never;
 
 function text(message: unknown): string {

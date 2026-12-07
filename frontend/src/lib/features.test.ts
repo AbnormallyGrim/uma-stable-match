@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BEACON_SRC } from './analytics';
 import { applyFeatures } from './features';
+import { feedbackForm } from './feedback.svelte';
 import { language } from './language.svelte';
 
 const json = (body: unknown, status = 200) =>
@@ -14,6 +15,7 @@ const beacon = () => document.head.querySelector(`script[src="${BEACON_SRC}"]`);
 afterEach(() => {
   sessionStorage.clear();
   language.japaneseEnabled = false;
+  feedbackForm.enabled = false;
   beacon()?.remove();
 });
 
@@ -72,5 +74,23 @@ describe('applyFeatures', () => {
     await applyFeatures({ fetch }, null);
     await applyFeatures({ fetch }, null);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers the feedback form when the server takes feedback', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(json({ japanese: false, feedback: true })),
+    );
+    await applyFeatures({ fetch });
+    expect(feedbackForm.enabled).toBe(true);
+  });
+
+  it('asks again when a saved answer predates the feedback form', async () => {
+    sessionStorage.setItem('uma-stable-match:features', '{"japanese":true,"webAnalytics":null}');
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(json({ japanese: true, feedback: true })),
+    );
+    await applyFeatures({ fetch });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(feedbackForm.enabled).toBe(true);
   });
 });

@@ -370,6 +370,16 @@ pub(crate) async fn session_user(
     }
 }
 
+impl Discord {
+    /// The signed-in person's Discord ID and display name, or `None` when nobody is signed in or
+    /// the session can't be checked. The name is `None` when Discord can't be asked for it.
+    pub async fn signed_in_person(&self, headers: &HeaderMap) -> Option<(u64, Option<String>)> {
+        let user = session_user(self, headers).await.ok().flatten()?;
+        let name = self.names().get(self.rest(), user).await.map(|p| p.name);
+        Some((user, name))
+    }
+}
+
 /// The signed-in user, or the response to send: a 401 without a session, a 503 if it can't be
 /// checked.
 pub(crate) async fn signed_in(

@@ -39,6 +39,22 @@ afterEach(() => {
 });
 
 describe('HumanCheck', () => {
+  it('gives a fresh response without trading it for a token', async () => {
+    const fetch = on();
+    const human = new HumanCheck({ fetch, loadTurnstile: () => Promise.resolve(turnstile()) });
+    expect(await human.response()).toBe('made-up-response');
+    expect(await human.response()).toBe('made-up-response');
+    expect(fetch.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  });
+
+  it('gives no response when the server has the check off', async () => {
+    const fetch = server(() => json({ error: 'the human check is off' }, 404));
+    const widget = turnstile();
+    const human = new HumanCheck({ fetch, loadTurnstile: () => Promise.resolve(widget) });
+    expect(await human.response()).toBeNull();
+    expect(widget.render).not.toHaveBeenCalled();
+  });
+
   it('needs no token, and asks only once, when the server has the check off', async () => {
     const fetch = server(() => json({ error: 'the human check is off' }, 404));
     const widget = turnstile();

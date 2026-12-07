@@ -1,6 +1,6 @@
 /** The club applications side of the API: Discord sign-in, adding the bot and club settings. */
 
-import { ApiError, type RequestOptions } from './api';
+import { ApiError, type RequestOptions, retryAfter } from './api';
 import { APPLICATIONS_PATH, clubApplicationsPath } from './route';
 import { forgetSession } from './session';
 
@@ -437,5 +437,5 @@ async function httpError(response: Response): Promise<ApiError> {
     body !== null && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
       ? body.error
       : `Request failed with status ${response.status}.`;
-  return new ApiError('http', message, response.status);
+  return new ApiError('http', message, response.status, retryAfter(response));
 }

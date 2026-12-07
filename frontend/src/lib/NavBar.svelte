@@ -1,11 +1,12 @@
 <!--
   @component
   The top bar: the brand, linking back to the website, the pages, a button that opens the release
-  notes, a help button that starts the product tour if there is one, the theme switch and, at the
-  far right for a person signed in with Discord, the account menu. It matches the website's navbar
+  notes, a help button that starts the product tour if there is one, a feedback button when the
+  server takes feedback, the theme switch and, at the far right for a person signed in with
+  Discord, the account menu. It matches the website's navbar
   and stays at the top while scrolling: see-through at the top of the page, filling in over the
   first scroll, as the name slides away behind the logo. On narrow screens the release notes, help,
-  language and theme buttons fold behind one button; opening it shrinks the pages pill to the current
+  feedback, language and theme buttons fold behind one button; opening it shrinks the pages pill to the current
   page, and tapping that page swaps back.
 -->
 
@@ -15,6 +16,8 @@
   import { showsAccount } from './account.svelte';
   import AccountMenu from './AccountMenu.svelte';
   import BrandLogo from './BrandLogo.svelte';
+  import FeedbackDialog from './FeedbackDialog.svelte';
+  import { feedbackForm } from './feedback.svelte';
   import { t } from './i18n';
   import LanguageToggle from './LanguageToggle.svelte';
   import NavLinks from './NavLinks.svelte';
@@ -41,6 +44,8 @@
   let scrollY = $state(0);
   // 0 at the top of the page, 1 once scrolled COLLAPSE_PX.
   const progress = $derived(Math.min(1, Math.max(0, scrollY / COLLAPSE_PX)));
+
+  let feedbackOpen = $state(false);
 
   let fold: HTMLButtonElement | undefined = $state();
   let extra: HTMLDivElement | undefined = $state();
@@ -156,6 +161,32 @@
             </svg>
           </button>
         {/if}
+        {#if feedbackForm.enabled}
+          <button
+            type="button"
+            class="round glass tooltip"
+            data-tooltip={t('nav.feedback')}
+            aria-label={t('nav.feedback')}
+            onclick={() => (feedbackOpen = true)}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M2.5 3.75c0-.69.56-1.25 1.25-1.25h8.5c.69 0 1.25.56 1.25 1.25v6c0 .69-.56 1.25-1.25 1.25H7l-3 2.5V11h-.25c-.69 0-1.25-.56-1.25-1.25z"
+              />
+              <path d="M5.5 6h5M5.5 8.25h3" />
+            </svg>
+          </button>
+        {/if}
         <LanguageToggle />
         <ThemeToggle />
       </div>
@@ -163,6 +194,11 @@
     </div>
   </div>
 </nav>
+
+<!-- Outside the bar, whose blur would otherwise hold the fixed dialog inside it. -->
+{#if feedbackOpen}
+  <FeedbackDialog onclose={() => (feedbackOpen = false)} />
+{/if}
 
 <style>
   /* --p is the scroll progress, 0 to 1: the background, its blur and the line fade in with it. */

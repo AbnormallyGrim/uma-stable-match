@@ -15,6 +15,7 @@ export const ja: Catalog = {
   'nav.tour': 'ツアーを見る',
 
   'nav.releases': '更新情報',
+  'nav.feedback': 'フィードバックを送る',
   'nav.more': 'その他のオプション',
   'modal.close': '閉じる',
 
@@ -450,6 +451,38 @@ export const ja: Catalog = {
   'footer.kofi': 'にんじんをおごる',
   'footer.carats': '無料ジュエル',
   'footer.support': '任意の支援はホスティング費用に充てられます。すべての機能は無料のままです。',
+
+  'feedback.title': 'フィードバックを送る',
+  'feedback.intro': '不具合やアイデアがあればお知らせください!',
+  'feedback.kind': 'フィードバックの種類',
+  'feedback.bug': '不具合',
+  'feedback.idea': 'アイデア',
+  'feedback.feedback': 'フィードバック',
+  'feedback.rating': 'ご利用の満足度はいかがでしたか?',
+  'feedback.ratingHint': '顔をタップしてください',
+  'feedback.rating1': 'とても不満',
+  'feedback.rating2': '不満',
+  'feedback.rating3': 'どちらでもない',
+  'feedback.rating4': '満足',
+  'feedback.rating5': 'とても満足',
+  'feedback.message': 'メッセージ',
+  'feedback.messageOptional': 'メッセージ(任意)',
+  'feedback.placeholder': 'ご意見やご提案をお寄せください',
+  'feedback.left': ({ n }) => `残り${n}文字`,
+  'feedback.signedIn': ({ name }) =>
+    `${name}としてサインイン中です。メッセージと一緒にDiscordの名前が送られます。`,
+  'feedback.anonymous': '名前は送られません。',
+  'feedback.limit': 'メッセージは1時間に1件まで送れます。',
+  'feedback.send': '送信',
+  'feedback.sending': '送信中…',
+  'feedback.cancel': 'キャンセル',
+  'feedback.sent': 'ありがとうございます!フィードバックを送信しました。',
+  'feedback.tooSoon': ({ minutes }) =>
+    `メッセージは1時間に1件まで送れます。${minutes}分後にもう一度お試しください。`,
+  'feedback.busy': '現在フィードバックが集中しています。しばらくしてからもう一度お試しください。',
+  'feedback.checkFailed': '人間であることの確認に失敗しました。もう一度お試しください。',
+  'feedback.failed': '送信できませんでした。しばらくしてからもう一度お試しください。',
+  'feedback.website': '空欄のままにしてください',
 
   'footer.unofficial':
     'Uma Stable Matchは<strong>非公式の非営利ファンツール</strong>です。uma.moeおよび株式会社Cygamesとは提携しておらず、公認・後援も受けていません。',

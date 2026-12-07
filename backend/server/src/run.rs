@@ -21,6 +21,7 @@ use crate::config::Config;
 use crate::data_service::{DataService, DataServiceError};
 use crate::details::{ClubDetails, DetailConfig, SharedPool};
 use crate::discord_clubs::club_lookup;
+use crate::feedback::{router as feedback_router, Feedback, FeedbackLimits};
 use crate::limits::{limit_discord, RateLimits};
 use crate::pace::PaceLookup;
 use crate::scheduler::follow_scans;
@@ -207,7 +208,7 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
                 .ok();
         });
     }
-    let (discord_routes, applications) = match &config.discord {
+    let (discord_routes, applications, bot) = match &config.discord {
         Some(discord) => {
             // Without Redis, the data service keeps the bot's data (the config checks `TABLES`).
             let conn = match &config.redis_url {
@@ -284,6 +285,7 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
                 .with_applications(applying);
             // Keeps the bot showing as online.
             let gateway = discord.clone();
+            let bot = discord.clone();
             tokio::spawn(async move { gateway.run_gateway().await });
             tracing::info!(
                 "serving Discord interactions, club opt-in, settings, trainer links and applications"
@@ -294,15 +296,29 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
                     state.limits.clone(),
                 ),
                 Some(Applications::new(store)),
+                Some(bot),
             )
         }
-        None => (axum::Router::new(), None),
+        None => (axum::Router::new(), None, None),
+    };
+    let routes = match &config.feedback_webhook {
+        Some(webhook) => {
+            let feedback = Feedback::new(webhook.clone(), FeedbackLimits::default());
+            let mut feedback = feedback_router(state.clone(), feedback);
+            // Signed-in senders are named in the message.
+            if let Some(bot) = bot {
+                feedback = feedback.layer(axum::Extension(bot));
+            }
+            tracing::info!("taking feedback");
+            discord_routes.merge(feedback)
+        }
+        None => discord_routes,
     };
     let app = app_with_routes(
         state,
         config.frontend_dir.as_deref(),
         config.features.clone(),
-        discord_routes,
+        routes,
     );
     // Handlers that mark the clubs open to Discord applications read this.
     let app = match applications {

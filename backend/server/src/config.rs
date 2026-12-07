@@ -12,6 +12,7 @@ use uma_stable_match_umamoe_client::{ApiKey, ClientConfig};
 
 use crate::data_service::{DataServiceConfig, DataServiceToken, DataServiceUrl};
 use crate::features::Features;
+use crate::feedback::WebhookUrl;
 use crate::human::{HumanCheck, SigningKey, TurnstileSecret};
 use crate::pace::{ExcludedTrainers, DEFAULT_PACE_TTL};
 use crate::recommendations::MatchSettings;
@@ -148,6 +149,9 @@ pub struct Config {
     /// A Discord server that takes every club's applications, from `DISCORD_DEV_GUILD`, for
     /// trying them on one's own machine. Only allowed when `PUBLIC_URL` is a local address.
     pub discord_dev_guild: Option<u64>,
+    /// The Discord webhook the feedback form posts to, from `DISCORD_FEEDBACK_WEBHOOK_URL`. Needs
+    /// the human check. `None` turns the form off.
+    pub feedback_webhook: Option<WebhookUrl>,
 }
 
 /// Invalid or missing settings.
@@ -247,6 +251,12 @@ pub enum ConfigError {
     /// `WEB_ANALYTICS_TOKEN` has characters other than letters and digits. The value isn't shown.
     #[error("WEB_ANALYTICS_TOKEN must contain only letters and digits")]
     InvalidWebAnalyticsToken,
+    /// `DISCORD_FEEDBACK_WEBHOOK_URL` isn't a Discord webhook URL. The value isn't shown.
+    #[error("DISCORD_FEEDBACK_WEBHOOK_URL must be a https://discord.com/api/webhooks/ URL")]
+    InvalidFeedbackWebhook,
+    /// `DISCORD_FEEDBACK_WEBHOOK_URL` is set without the human check.
+    #[error("DISCORD_FEEDBACK_WEBHOOK_URL needs TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY and TOKEN_SIGNING_KEY")]
+    FeedbackNeedsHumanCheck,
     /// A true-or-false setting is something else.
     #[error("{name} must be true or false, got {value:?}")]
     InvalidBool {
@@ -383,9 +393,10 @@ impl Config {
             Some(value) if value.chars().all(|c| c.is_ascii_alphanumeric()) => Some(value),
             Some(_) => return Err(ConfigError::InvalidWebAnalyticsToken),
         };
-        let features = Features {
+        let mut features = Features {
             japanese: boolean("ENABLE_JAPANESE")?,
             web_analytics,
+            feedback: false,
         };
         let frontend_dir = match get("FRONTEND_DIR") {
             None => None,
@@ -452,6 +463,14 @@ impl Config {
             }
             _ => return Err(ConfigError::IncompleteHumanCheck),
         };
+        let feedback_webhook = match get("DISCORD_FEEDBACK_WEBHOOK_URL") {
+            None => None,
+            Some(_) if human.is_none() => return Err(ConfigError::FeedbackNeedsHumanCheck),
+            Some(value) => {
+                Some(WebhookUrl::parse(&value).ok_or(ConfigError::InvalidFeedbackWebhook)?)
+            }
+        };
+        features.feedback = feedback_webhook.is_some();
         let discord = match (
             get("DISCORD_APP_ID"),
             get("DISCORD_PUBLIC_KEY"),
@@ -589,6 +608,7 @@ impl Config {
             excluded_trainers,
             discord,
             discord_dev_guild,
+            feedback_webhook,
         })
     }
 }
