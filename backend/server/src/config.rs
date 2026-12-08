@@ -12,7 +12,7 @@ use uma_stable_match_umamoe_client::{ApiKey, ClientConfig};
 
 use crate::data_service::{DataServiceConfig, DataServiceToken, DataServiceUrl};
 use crate::features::Features;
-use crate::feedback::WebhookUrl;
+use crate::feedback::{FeedbackWebhooks, WebhookUrl};
 use crate::human::{HumanCheck, SigningKey, TurnstileSecret};
 use crate::pace::{ExcludedTrainers, DEFAULT_PACE_TTL};
 use crate::recommendations::MatchSettings;
@@ -149,10 +149,14 @@ pub struct Config {
     /// A Discord server that takes every club's applications, from `DISCORD_DEV_GUILD`, for
     /// trying them on one's own machine. Only allowed when `PUBLIC_URL` is a local address.
     pub discord_dev_guild: Option<u64>,
-    /// The Discord webhook the feedback form posts to, from `DISCORD_FEEDBACK_WEBHOOK_URL`. Needs
-    /// the human check. `None` turns the form off.
-    pub feedback_webhook: Option<WebhookUrl>,
+    /// The Discord webhooks the feedback form posts to, from `DISCORD_FEEDBACK_WEBHOOK_URL` and
+    /// the optional `DISCORD_BUGS_WEBHOOK_URL` and `DISCORD_IDEAS_WEBHOOK_URL`. Needs the human check. `None` turns the form off.
+    pub feedback_webhooks: Option<FeedbackWebhooks>,
 }
+
+const FEEDBACK_WEBHOOK: &str = "DISCORD_FEEDBACK_WEBHOOK_URL";
+const BUGS_WEBHOOK: &str = "DISCORD_BUGS_WEBHOOK_URL";
+const IDEAS_WEBHOOK: &str = "DISCORD_IDEAS_WEBHOOK_URL";
 
 /// Invalid or missing settings.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -251,9 +255,12 @@ pub enum ConfigError {
     /// `WEB_ANALYTICS_TOKEN` has characters other than letters and digits. The value isn't shown.
     #[error("WEB_ANALYTICS_TOKEN must contain only letters and digits")]
     InvalidWebAnalyticsToken,
-    /// `DISCORD_FEEDBACK_WEBHOOK_URL` isn't a Discord webhook URL. The value isn't shown.
-    #[error("DISCORD_FEEDBACK_WEBHOOK_URL must be a https://discord.com/api/webhooks/ URL")]
-    InvalidFeedbackWebhook,
+    /// A feedback webhook setting, named here, isn't a Discord webhook URL. The value isn't shown.
+    #[error("{0} must be a https://discord.com/api/webhooks/ URL")]
+    InvalidFeedbackWebhook(&'static str),
+    /// `DISCORD_BUGS_WEBHOOK_URL` or `DISCORD_IDEAS_WEBHOOK_URL`, named here, is set without `DISCORD_FEEDBACK_WEBHOOK_URL`.
+    #[error("{0} needs DISCORD_FEEDBACK_WEBHOOK_URL")]
+    FeedbackOverrideWithoutWebhook(&'static str),
     /// `DISCORD_FEEDBACK_WEBHOOK_URL` is set without the human check.
     #[error("DISCORD_FEEDBACK_WEBHOOK_URL needs TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY and TOKEN_SIGNING_KEY")]
     FeedbackNeedsHumanCheck,
@@ -463,14 +470,34 @@ impl Config {
             }
             _ => return Err(ConfigError::IncompleteHumanCheck),
         };
-        let feedback_webhook = match get("DISCORD_FEEDBACK_WEBHOOK_URL") {
-            None => None,
-            Some(_) if human.is_none() => return Err(ConfigError::FeedbackNeedsHumanCheck),
-            Some(value) => {
-                Some(WebhookUrl::parse(&value).ok_or(ConfigError::InvalidFeedbackWebhook)?)
-            }
+        let webhook = |name: &'static str| {
+            get(name)
+                .map(|value| {
+                    WebhookUrl::parse(&value).ok_or(ConfigError::InvalidFeedbackWebhook(name))
+                })
+                .transpose()
         };
-        features.feedback = feedback_webhook.is_some();
+        let bug = webhook(BUGS_WEBHOOK)?;
+        let idea = webhook(IDEAS_WEBHOOK)?;
+        let feedback_webhooks = match get(FEEDBACK_WEBHOOK) {
+            None => {
+                let set = [(BUGS_WEBHOOK, &bug), (IDEAS_WEBHOOK, &idea)]
+                    .into_iter()
+                    .find(|(_, url)| url.is_some());
+                if let Some((name, _)) = set {
+                    return Err(ConfigError::FeedbackOverrideWithoutWebhook(name));
+                }
+                None
+            }
+            Some(_) if human.is_none() => return Err(ConfigError::FeedbackNeedsHumanCheck),
+            Some(value) => Some(FeedbackWebhooks {
+                default: WebhookUrl::parse(&value)
+                    .ok_or(ConfigError::InvalidFeedbackWebhook(FEEDBACK_WEBHOOK))?,
+                bug,
+                idea,
+            }),
+        };
+        features.feedback = feedback_webhooks.is_some();
         let discord = match (
             get("DISCORD_APP_ID"),
             get("DISCORD_PUBLIC_KEY"),
@@ -608,7 +635,7 @@ impl Config {
             excluded_trainers,
             discord,
             discord_dev_guild,
-            feedback_webhook,
+            feedback_webhooks,
         })
     }
 }

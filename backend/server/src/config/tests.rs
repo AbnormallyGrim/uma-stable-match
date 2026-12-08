@@ -1022,3 +1022,59 @@ fn club_tables_need_the_data_service() {
     .unwrap_err();
     assert!(matches!(error, ConfigError::InvalidTables(_)));
 }
+
+fn with_human_check(vars: &[(&'static str, &'static str)]) -> Result<Config, ConfigError> {
+    let mut all = vec![
+        ("UMAMOE_API_KEY", "test-key"),
+        ("TURNSTILE_SITE_KEY", "made-up-site-key"),
+        ("TURNSTILE_SECRET_KEY", "made-up-secret"),
+        ("TOKEN_SIGNING_KEY", "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"),
+    ];
+    all.extend_from_slice(vars);
+    Config::from_lookup(lookup(&all))
+}
+
+#[test]
+fn reads_per_category_feedback_webhooks() {
+    let config = with_human_check(&[
+        (
+            "DISCORD_FEEDBACK_WEBHOOK_URL",
+            "https://discord.com/api/webhooks/1/made-up",
+        ),
+        (
+            "DISCORD_BUGS_WEBHOOK_URL",
+            "https://discord.com/api/webhooks/2/made-up",
+        ),
+    ])
+    .unwrap();
+    let webhooks = config.feedback_webhooks.unwrap();
+    assert_eq!(
+        webhooks.bug,
+        WebhookUrl::parse("https://discord.com/api/webhooks/2/made-up")
+    );
+    assert_eq!(webhooks.idea, None);
+    assert!(config.features.feedback);
+}
+
+#[test]
+fn rejects_a_bad_or_lone_per_category_feedback_webhook() {
+    assert_eq!(
+        with_human_check(&[
+            (
+                "DISCORD_FEEDBACK_WEBHOOK_URL",
+                "https://discord.com/api/webhooks/1/made-up"
+            ),
+            ("DISCORD_IDEAS_WEBHOOK_URL", "https://example.test/hook"),
+        ])
+        .unwrap_err(),
+        ConfigError::InvalidFeedbackWebhook("DISCORD_IDEAS_WEBHOOK_URL")
+    );
+    assert_eq!(
+        with_human_check(&[(
+            "DISCORD_BUGS_WEBHOOK_URL",
+            "https://discord.com/api/webhooks/3/made-up"
+        )])
+        .unwrap_err(),
+        ConfigError::FeedbackOverrideWithoutWebhook("DISCORD_BUGS_WEBHOOK_URL")
+    );
+}

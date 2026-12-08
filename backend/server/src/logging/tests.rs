@@ -240,6 +240,24 @@ fn warnings_and_errors_are_counted_by_where_they_were_logged_and_what_they_said(
 }
 
 #[test]
+fn lines_from_the_log_crate_are_counted_where_they_were_logged() {
+    let rendered = count_logs(|| {
+        tracing::warn!(
+            target: "hyper",
+            message = "connection reset",
+            log.file = "src/made_up.rs",
+            log.line = 12_u32
+        );
+    });
+    let lines = counted_lines(&rendered);
+    assert_eq!(lines.len(), 1, "{rendered}");
+    assert!(
+        lines[0].contains(r#"file="src/made_up.rs",line="12",message="connection reset""#),
+        "{rendered}"
+    );
+}
+
+#[test]
 fn panics_are_counted_at_the_line_that_panicked() {
     let rendered = count_logs(|| {
         let previous = std::panic::take_hook();

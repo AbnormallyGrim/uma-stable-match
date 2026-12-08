@@ -301,9 +301,9 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
         }
         None => (axum::Router::new(), None, None),
     };
-    let routes = match &config.feedback_webhook {
-        Some(webhook) => {
-            let feedback = Feedback::new(webhook.clone(), FeedbackLimits::default());
+    let routes = match &config.feedback_webhooks {
+        Some(webhooks) => {
+            let feedback = Feedback::new(webhooks.clone(), FeedbackLimits::default());
             let mut feedback = feedback_router(state.clone(), feedback);
             // Signed-in senders are named in the message.
             if let Some(bot) = bot {

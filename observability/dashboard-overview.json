@@ -1186,14 +1186,14 @@
     {
       "id": 201,
       "type": "table",
-      "title": "Warnings and errors by where they were logged",
+      "title": "Warnings and errors by message",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Each row is one log line in the code, for each app. Select a row's file to open that line's warnings and errors from that app in Sentry Logs, for the dashboard's time range. Rows with no file are warnings from libraries the server uses.",
+      "description": "Each row is one message logged at one line in the code, for each app, with the error it carried. Select a row's message or file to open that line's warnings and errors from that app in Sentry Logs, for the dashboard's time range. Rows with no file are warnings from libraries the server uses. Long messages are cut short, and once there are too many different ones, new ones are counted together in one row.",
       "gridPos": {
-        "h": 9,
+        "h": 10,
         "w": 24,
         "x": 0,
         "y": 62
@@ -1205,7 +1205,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sort_desc(sum by (app, level, file, line) (increase(log_events_total{app=~\"$app\"}[$__range])) > 0)",
+          "expr": "sort_desc(sum by (app, level, message, error, file, line) (increase(log_events_total{app=~\"$app\"}[$__range])) > 0)",
           "legendFormat": "",
           "instant": true,
           "range": false,
@@ -1222,13 +1222,17 @@
             "indexByName": {
               "app": 0,
               "level": 1,
-              "file": 2,
-              "line": 3,
-              "Value": 4
+              "message": 2,
+              "error": 3,
+              "file": 4,
+              "line": 5,
+              "Value": 6
             },
             "renameByName": {
               "app": "App",
               "level": "Level",
+              "message": "Message",
+              "error": "Error",
               "file": "File",
               "line": "Line",
               "Value": "Count"
@@ -1312,6 +1316,88 @@
                     }
                   }
                 ]
+              },
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Message"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in Sentry Logs",
+                    "url": "https://uma-stable-match.sentry.io/explore/logs/?project=uma-stable-match-server&logsQuery=severity%3A%5Bwarn%2Cerror%5D%20fly.app%3A${__data.fields.app:percentencode}%20code.file.path%3A%22${__data.fields.file:percentencode}%22%20code.line.number%3A${__data.fields.line}&start=${__from:date:iso}&end=${__to:date:iso}",
+                    "targetBlank": true
+                  }
+                ]
+              },
+              {
+                "id": "custom.inspect",
+                "value": true
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 300
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Error"
+            },
+            "properties": [
+              {
+                "id": "custom.inspect",
+                "value": true
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 200
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "App"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Line"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 60
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Count"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
               }
             ]
           }

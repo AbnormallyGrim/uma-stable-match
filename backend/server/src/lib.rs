@@ -51,7 +51,8 @@ pub use details::{club_weight, ClubDetails, DetailConfig, SharedPool, StoredClub
 pub use discord_clubs::club_lookup;
 pub use features::Features;
 pub use feedback::{
-    router as feedback_router, Feedback, FeedbackLimits, WebhookUrl, FEEDBACK_PATH, MESSAGE_MAX,
+    router as feedback_router, Feedback, FeedbackLimits, FeedbackWebhooks, WebhookUrl,
+    FEEDBACK_PATH, MESSAGE_MAX,
 };
 pub use frontend::{CONTENT_SECURITY, CONTENT_SECURITY_WITH_ANALYTICS};
 pub use human::{HumanCheck, SigningKey, TurnstileSecret, TOKEN_COOKIE, TOKEN_LIFETIME};

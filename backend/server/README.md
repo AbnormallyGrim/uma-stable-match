@@ -56,6 +56,7 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 | `DISCORD_BOT_TOKEN` | none | Required with `DISCORD_APP_ID`: the bot's token |
 | `DISCORD_CLIENT_SECRET` | none | Required with `DISCORD_APP_ID`: the application's OAuth2 client secret |
 | `DISCORD_FEEDBACK_WEBHOOK_URL` | none | A Discord webhook URL (`https://discord.com/api/webhooks/...`) that the [feedback form](#feedback) posts to. Needs the human check. Unset, the form is off |
+| `DISCORD_BUGS_WEBHOOK_URL`, `DISCORD_IDEAS_WEBHOOK_URL` | none | Optional Discord webhook URLs that take bug reports and ideas from the [feedback form](#feedback), so each can go to its own channel. Need `DISCORD_FEEDBACK_WEBHOOK_URL`, which takes everything else |
 | `DISCORD_DEV_GUILD` | none | For trying applications on your own machine: a Discord server ID that takes every club's applications, so every ticket goes there. Needs Discord set up and a `PUBLIC_URL` on `http://localhost` or `http://127.0.0.1`; anything else is refused at startup |
 | `PUBLIC_URL` | none | Required with `DISCORD_APP_ID`: the site's address, such as `https://example.com`, with no path. Discord's sign-in redirects back to it, and cookies are `Secure` when it's `https` |
 | `METRICS_ADDR` | none | IP address and port to serve Prometheus metrics and the full [status](#status) on, such as `127.0.0.1:9464`. Unset, no metrics are recorded. See [Metrics](#metrics) |
@@ -76,13 +77,13 @@ Blank values count as unset. These stop the server at startup, with an error mes
 - a `REDIS_URL` without a `redis://` or `rediss://` scheme, a missing or short `REDIS_KEY_SECRET`, or a Redis that can't be reached within 5 seconds
 - only some of `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TOKEN_SIGNING_KEY`, or a `TOKEN_SIGNING_KEY` under 32 characters
 - only some of `DISCORD_APP_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` and `DISCORD_CLIENT_SECRET`, a `DISCORD_APP_ID` that isn't a positive whole number, a `DISCORD_PUBLIC_KEY` that isn't a valid key, or Discord without `REDIS_URL`, `TOKEN_SIGNING_KEY` (at least 32 characters) or a valid `PUBLIC_URL`
-- a `DISCORD_FEEDBACK_WEBHOOK_URL` that isn't a Discord webhook URL, or one set without the human check
+- a feedback webhook setting that isn't a Discord webhook URL, a `DISCORD_FEEDBACK_WEBHOOK_URL` set without the human check, or a `DISCORD_BUGS_WEBHOOK_URL` or `DISCORD_IDEAS_WEBHOOK_URL` set without `DISCORD_FEEDBACK_WEBHOOK_URL`
 - a `DISCORD_DEV_GUILD` that isn't a positive whole number, or one set without Discord or with a `PUBLIC_URL` that isn't local
 - a `METRICS_ADDR` that isn't an IP address and port, or that can't be listened on
 - a `METRICS_EXCLUDED_TRAINER_IDS` that isn't a comma-separated list of trainer IDs
 - an `OTEL_EXPORTER_OTLP_ENDPOINT` that isn't a valid URL
 
-The trainer IDs in `METRICS_EXCLUDED_TRAINER_IDS` are never logged or shown in errors either; `Debug` output and the startup log give only how many there are. The API key, `REDIS_URL` (which can hold a password), `REDIS_KEY_SECRET`, `DATA_SERVICE_TOKEN`, `TURNSTILE_SECRET_KEY`, `TOKEN_SIGNING_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET`, `DISCORD_FEEDBACK_WEBHOOK_URL` and `OTEL_EXPORTER_OTLP_HEADERS` are never logged, never included in errors and are redacted in `Debug` output. `.env` is git-ignored; never commit it.
+The trainer IDs in `METRICS_EXCLUDED_TRAINER_IDS` are never logged or shown in errors either; `Debug` output and the startup log give only how many there are. The API key, `REDIS_URL` (which can hold a password), `REDIS_KEY_SECRET`, `DATA_SERVICE_TOKEN`, `TURNSTILE_SECRET_KEY`, `TOKEN_SIGNING_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET`, `DISCORD_FEEDBACK_WEBHOOK_URL`, `DISCORD_BUGS_WEBHOOK_URL`, `DISCORD_IDEAS_WEBHOOK_URL` and `OTEL_EXPORTER_OTLP_HEADERS` are never logged, never included in errors and are redacted in `Debug` output. `.env` is git-ignored; never commit it.
 
 ## Data source
 
@@ -740,6 +741,12 @@ To set it up, create a webhook in a private channel (Channel settings, Integrati
 fly secrets set DISCORD_FEEDBACK_WEBHOOK_URL=<webhook URL>
 ```
 
+To send bugs and ideas to channels of their own, create a webhook in each and set either or both. Feedback, and a category without its own webhook, goes to `DISCORD_FEEDBACK_WEBHOOK_URL`:
+
+```bash
+fly secrets set DISCORD_BUGS_WEBHOOK_URL=<webhook URL> DISCORD_IDEAS_WEBHOOK_URL=<webhook URL>
+```
+
 ## Discord applications
 
 Club applications go through Discord: the server answers Discord's interactions endpoint, offers Sign in with Discord, lets a club opt in, lets a player link a trainer ID to their Discord ID, and lets a linked player apply to a club that opted in. With `DISCORD_APP_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET`, `TOKEN_SIGNING_KEY` and `PUBLIC_URL` set, it serves `POST /discord/interactions` and the [sign-in routes](../discord/README.md#sign-in-with-discord) from the [`uma-stable-match-discord`](../discord/README.md) crate, behind the same security headers, time limit and panic handling as the API. Unset, the path isn't served and nothing else changes.
@@ -851,7 +858,7 @@ Keep the address private: `127.0.0.1:<port>` on its own. With Docker Compose, se
 | `redis_average_ttl_seconds` | gauge | | Redis's average TTL across the keys that have one |
 | `redis_memory_used_bytes`, `redis_memory_max_bytes` | gauge | | Memory Redis uses, and its `maxmemory` limit (`0` for none) |
 | `redis_expired_keys_total`, `redis_evicted_keys_total` | counter | | Keys that reached their TTL, and keys removed because Redis hit its memory limit |
-| `log_events_total` | counter | `level`: `warn` or `error`; `file`, `line` | Warnings and errors logged, by where in the code they were logged. Other libraries' lines have an empty `file` and `line` |
+| `log_events_total` | counter | `level`: `warn` or `error`; `file`, `line`, `message`, `error` | Warnings and errors logged, by where in the code they were logged, what they said and the error they carried (the `error`, `umamoe_error`, `reason` or `panic` field). Lines forwarded from the `log` crate take `file` and `line` from their `log.file` and `log.line` fields; any with neither have them empty. Values longer than 160 characters are cut short, and after 500 different label sets new ones are counted under one `message` |
 
 `scan_last_success_timestamp_seconds` and the `pool_*` and `detail_*` values are read from the server each time `/metrics` is requested. With Redis, the `redis_*` gauges come from one `INFO` call; the detail cache settles its pending work first, so `detail_cache_clubs` is exact. An app without `metrics_router` sets the same scan and `detail_*` values by calling `record_background` before rendering. Histograms use buckets from 1 ms to 1 hour. The `umamoe_*` metrics come from the uma.moe client; its [README](../umamoe-client/README.md#metrics) describes them in full.
 
