@@ -43,7 +43,7 @@
     } else if (event.key === 'Tab' && panel) {
       const stops = [
         ...panel.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), a[href], input:not([disabled]), [tabindex="0"]',
+          'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), [tabindex="0"]',
         ),
       ];
       const first = stops[0];

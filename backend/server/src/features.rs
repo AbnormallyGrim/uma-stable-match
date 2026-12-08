@@ -12,6 +12,8 @@ pub struct Features {
     pub japanese: bool,
     /// Cloudflare Web Analytics token. When set, the web app loads Cloudflare's beacon.
     pub web_analytics: Option<String>,
+    /// Whether the feedback form is offered.
+    pub feedback: bool,
 }
 
 pub(crate) fn router(features: Features) -> Router {
@@ -24,5 +26,6 @@ async fn show(State(features): State<Features>) -> Json<Value> {
     Json(json!({
         "japanese": features.japanese,
         "web_analytics": features.web_analytics,
+        "feedback": features.feedback,
     }))
 }

@@ -26,7 +26,7 @@ use crate::config::{DEFAULT_DISCORD_REQUESTS_PER_MINUTE, DEFAULT_DISCORD_SIGN_IN
 const PRUNE_ABOVE: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct Visitor(IpAddr);
+pub(crate) struct Visitor(pub(crate) IpAddr);
 
 /// Per-visitor request limits. Clones share the same counters.
 #[derive(Clone)]

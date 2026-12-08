@@ -94,6 +94,16 @@ export class HumanCheck {
     return this.pending;
   }
 
+  /**
+   * A fresh Turnstile response, for a request that needs its own rather than the token, or `null`
+   * if the server has no human check.
+   */
+  async response(): Promise<string | null> {
+    const siteKey = await this.siteKey();
+    if (siteKey === null) return null;
+    return challenge(siteKey, await this.loadTurnstile());
+  }
+
   /** Forgets the token, after the server turned it away. */
   invalidate(): void {
     this.token_ = null;

@@ -55,6 +55,7 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 | `DISCORD_PUBLIC_KEY` | none | Required with `DISCORD_APP_ID`: the application's public key, 64 hex characters, which checks that interactions come from Discord |
 | `DISCORD_BOT_TOKEN` | none | Required with `DISCORD_APP_ID`: the bot's token |
 | `DISCORD_CLIENT_SECRET` | none | Required with `DISCORD_APP_ID`: the application's OAuth2 client secret |
+| `DISCORD_FEEDBACK_WEBHOOK_URL` | none | A Discord webhook URL (`https://discord.com/api/webhooks/...`) that the [feedback form](#feedback) posts to. Needs the human check. Unset, the form is off |
 | `DISCORD_DEV_GUILD` | none | For trying applications on your own machine: a Discord server ID that takes every club's applications, so every ticket goes there. Needs Discord set up and a `PUBLIC_URL` on `http://localhost` or `http://127.0.0.1`; anything else is refused at startup |
 | `PUBLIC_URL` | none | Required with `DISCORD_APP_ID`: the site's address, such as `https://example.com`, with no path. Discord's sign-in redirects back to it, and cookies are `Secure` when it's `https` |
 | `METRICS_ADDR` | none | IP address and port to serve Prometheus metrics and the full [status](#status) on, such as `127.0.0.1:9464`. Unset, no metrics are recorded. See [Metrics](#metrics) |
@@ -75,12 +76,13 @@ Blank values count as unset. These stop the server at startup, with an error mes
 - a `REDIS_URL` without a `redis://` or `rediss://` scheme, a missing or short `REDIS_KEY_SECRET`, or a Redis that can't be reached within 5 seconds
 - only some of `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TOKEN_SIGNING_KEY`, or a `TOKEN_SIGNING_KEY` under 32 characters
 - only some of `DISCORD_APP_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` and `DISCORD_CLIENT_SECRET`, a `DISCORD_APP_ID` that isn't a positive whole number, a `DISCORD_PUBLIC_KEY` that isn't a valid key, or Discord without `REDIS_URL`, `TOKEN_SIGNING_KEY` (at least 32 characters) or a valid `PUBLIC_URL`
+- a `DISCORD_FEEDBACK_WEBHOOK_URL` that isn't a Discord webhook URL, or one set without the human check
 - a `DISCORD_DEV_GUILD` that isn't a positive whole number, or one set without Discord or with a `PUBLIC_URL` that isn't local
 - a `METRICS_ADDR` that isn't an IP address and port, or that can't be listened on
 - a `METRICS_EXCLUDED_TRAINER_IDS` that isn't a comma-separated list of trainer IDs
 - an `OTEL_EXPORTER_OTLP_ENDPOINT` that isn't a valid URL
 
-The trainer IDs in `METRICS_EXCLUDED_TRAINER_IDS` are never logged or shown in errors either; `Debug` output and the startup log give only how many there are. The API key, `REDIS_URL` (which can hold a password), `REDIS_KEY_SECRET`, `DATA_SERVICE_TOKEN`, `TURNSTILE_SECRET_KEY`, `TOKEN_SIGNING_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET` and `OTEL_EXPORTER_OTLP_HEADERS` are never logged, never included in errors and are redacted in `Debug` output. `.env` is git-ignored; never commit it.
+The trainer IDs in `METRICS_EXCLUDED_TRAINER_IDS` are never logged or shown in errors either; `Debug` output and the startup log give only how many there are. The API key, `REDIS_URL` (which can hold a password), `REDIS_KEY_SECRET`, `DATA_SERVICE_TOKEN`, `TURNSTILE_SECRET_KEY`, `TOKEN_SIGNING_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET`, `DISCORD_FEEDBACK_WEBHOOK_URL` and `OTEL_EXPORTER_OTLP_HEADERS` are never logged, never included in errors and are redacted in `Debug` output. `.env` is git-ignored; never commit it.
 
 ## Data source
 
@@ -401,9 +403,10 @@ All endpoints are under `/api/v1`.
 | Method | Path | Response |
 |---|---|---|
 | `GET` | `/api/v1/health` | `200 {"status":"ok"}` |
-| `GET` | `/api/v1/features` | `200 {"japanese":false,"applications":false,"web_analytics":null}`: the features that are switched on, and the Web Analytics token if set |
+| `GET` | `/api/v1/features` | `200 {"japanese":false,"web_analytics":null,"feedback":false}`: the features that are switched on, and the Web Analytics token if set |
 | `GET` | `/api/v1/recommendations` | Ranked clubs for a trainer or a pace, below |
 | `GET` | `/api/v1/clubs/{id}` | A loaded club's members, and where a trainer would sit among them; see [Club page](#club-page) |
+| `POST` | `/api/v1/feedback` | Sends a message to the team; see [Feedback](#feedback) |
 | `GET` | `/api/v1/clubs/{id}/compare` | The same with up to 5 trainers, each placed on their own; see [Comparing trainers](#comparing-trainers) |
 
 There's no public status endpoint. The page takes the data's age from each search's `updated_at`, and the full scan state is served privately at [`/status`](#status), next to the metrics.
@@ -703,6 +706,40 @@ fly secrets set TURNSTILE_SITE_KEY=<site key> TURNSTILE_SECRET_KEY=<secret key> 
 
 Setting them before that version is live makes every search fail with `401`. To turn the check off, unset them with `fly secrets unset TURNSTILE_SITE_KEY TURNSTILE_SECRET_KEY TOKEN_SIGNING_KEY`. With more than one instance, give each the same `TOKEN_SIGNING_KEY`. The content security policy already allows Turnstile's script and frame, and nothing else from Cloudflare.
 
+## Feedback
+
+With `DISCORD_FEEDBACK_WEBHOOK_URL` set, `POST /api/v1/feedback` posts a visitor's message to a private Discord channel through that webhook, and `GET /api/v1/features` reports `"feedback": true` so the web app offers the form. Senders don't join or see the Discord server, and signing in is optional. The webhook URL stays on the server. Unset, the path answers `404`.
+
+The body is JSON:
+
+| Field | |
+|---|---|
+| `category` | `bug`, `idea` or `feedback` |
+| `message` | 1 to 1500 characters once cleaned. With a `rating`, it may be empty or left out |
+| `rating` | Optional, and only with `feedback`: 1 (very dissatisfied) to 5 (very satisfied). Shown in the header line as a face and its words |
+| `page` | Optional: the page's path, such as `/club/123`. Anything with a query or other characters is left out |
+| `response` | A fresh Turnstile response. Each message needs its own, so the [human check](#human-check) token isn't enough |
+| `website` | A field the form hides from people. When it's filled in, the server answers as if the message were sent and posts nothing |
+
+Answers `204` once Discord confirms the post, `400` for a bad body (including a rating outside 1 to 5 or on another category), `403` when Turnstile turns the response away, `429` with `Retry-After` past a limit (with `"code": "feedback_busy"` for the overall one), and `502` when Turnstile or Discord can't be reached.
+
+**Cleaning.** Before anything is posted, line endings become `\n`, control characters, zero-width and direction-changing characters and the invisible tag characters are removed, trailing spaces and runs of blank lines are trimmed, and backticks become `ˋ`. Any message is then posted inside a code block, so Discord shows it as typed: no formatting, links or mentions, and it can't close the block. Link previews are switched off too. A signed-in sender's Discord name and ID go in the header line, with backticks and invisible characters removed.
+
+**Limits.** Checks run cheapest first: the body, then Turnstile, then the limits, so a failed check doesn't use up a message.
+
+- The [per-minute request limit](#rate-limits) applies.
+- One message per visitor per hour, with visitors identified as in [Rate limits](#rate-limits) (IPv6 by /64).
+- One message per signed-in Discord account per hour as well, so changing address doesn't help. Signing in never raises a limit.
+- 20 messages per hour from everyone together, so the channel can't be flooded from many addresses.
+
+The counters are kept in memory, so a restart resets them and each instance counts on its own. Metrics: `feedback_total` by `result` (`sent`, `failed`, `rate_limited`, `busy`, `honeypot`).
+
+To set it up, create a webhook in a private channel (Channel settings, Integrations, Webhooks), then:
+
+```bash
+fly secrets set DISCORD_FEEDBACK_WEBHOOK_URL=<webhook URL>
+```
+
 ## Discord applications
 
 Club applications go through Discord: the server answers Discord's interactions endpoint, offers Sign in with Discord, lets a club opt in, lets a player link a trainer ID to their Discord ID, and lets a linked player apply to a club that opted in. With `DISCORD_APP_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET`, `TOKEN_SIGNING_KEY` and `PUBLIC_URL` set, it serves `POST /discord/interactions` and the [sign-in routes](../discord/README.md#sign-in-with-discord) from the [`uma-stable-match-discord`](../discord/README.md) crate, behind the same security headers, time limit and panic handling as the API. Unset, the path isn't served and nothing else changes.
@@ -784,6 +821,7 @@ Keep the address private: `127.0.0.1:<port>` on its own. With Docker Compose, se
 | `searches_total` | counter | | Successful searches since launch. It is read from Redis on each scrape, where the total never expires, so it survives restarts and is the same for every instance. Absent without Redis; see [Search total](#search-total) |
 | `search_pool_bottom_total` | counter | | Searches whose shortlist reached the slowest club in the pool. Divided by `search_shortlist_worst_rank_count`, it's the share of searches the scan window was too short for |
 | `human_checks_total` | counter | `result`: `passed`, `failed`, `unavailable` or `token_missing` | [Human check](#human-check) challenges, and requests turned away without a token |
+| `feedback_total` | counter | `result`: `sent`, `failed`, `rate_limited`, `busy` or `honeypot` | [Feedback](#feedback) messages and what became of them |
 | `rate_limited_total` | counter | `limit`: `requests` or `trainer_lookups` | Requests turned away by a [rate limit](#rate-limits) |
 | `scan_phase` | gauge | | `0` idle or waiting for a published scan, `2` loading a published scan |
 | `scan_listed_clubs` | gauge | | Clubs in the rank window in the scan being loaded |

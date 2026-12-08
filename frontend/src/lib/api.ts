@@ -145,6 +145,8 @@ export interface Features {
   japanese: boolean;
   /** Cloudflare Web Analytics token, or `null` when analytics are off. */
   webAnalytics: string | null;
+  /** Whether the feedback form is offered. */
+  feedback: boolean;
 }
 
 /** Look up a trainer's pace, or give it directly in fans per day. */
@@ -314,7 +316,7 @@ export async function fetchFeatures(options: RequestOptions = {}): Promise<Featu
   const japanese = fields.japanese === true;
   const token = fields.web_analytics;
   const webAnalytics = typeof token === 'string' && token !== '' ? token : null;
-  return { japanese, webAnalytics };
+  return { japanese, webAnalytics, feedback: fields.feedback === true };
 }
 
 async function getJson<T>(path: string, options: RequestOptions, token: string | null): Promise<T> {
@@ -371,7 +373,8 @@ async function httpError(response: Response): Promise<ApiError> {
   return new ApiError('http', message, response.status, retryAfter(response));
 }
 
-function retryAfter(response: Response): number | null {
+/** The response's `Retry-After` in seconds, or `null` without a whole number of them. */
+export function retryAfter(response: Response): number | null {
   const value = response.headers.get('Retry-After');
   if (value === null || !/^\d+$/.test(value.trim())) {
     return null;

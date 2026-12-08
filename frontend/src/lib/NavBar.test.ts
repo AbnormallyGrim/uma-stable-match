@@ -3,6 +3,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { feedbackForm } from './feedback.svelte';
 import NavBar from './NavBar.svelte';
 import { navTools } from './navTools.svelte';
 import { PAGES } from './pages';
@@ -111,5 +112,15 @@ describe('NavBar on narrow screens', () => {
     render(NavBar, { ...props, unseen: true });
     const fold = screen.getByRole('button', { name: 'More options' });
     expect(fold.querySelector('.dot')).not.toBeNull();
+  });
+
+  it('offers feedback only when the server takes it, outside the bar', async () => {
+    render(NavBar, { ...props });
+    expect(screen.queryByRole('button', { name: 'Send feedback' })).toBeNull();
+    feedbackForm.enabled = true;
+    await fireEvent.click(await screen.findByRole('button', { name: 'Send feedback' }));
+    const dialog = screen.getByRole('dialog', { name: 'Send feedback' });
+    expect(dialog.closest('nav')).toBeNull();
+    feedbackForm.enabled = false;
   });
 });

@@ -145,6 +145,31 @@ impl HumanCheck {
         valid_at(&enabled.key, token, SystemTime::now())
     }
 
+    /// Checks a fresh Turnstile `response` with Cloudflare, for routes that want one per request
+    /// rather than a token. Passes when the check is off.
+    pub(crate) async fn check_response(&self, response: Option<&str>) -> Result<(), ApiError> {
+        let Some(enabled) = &self.enabled else {
+            return Ok(());
+        };
+        let response = response.unwrap_or_default();
+        if response.is_empty() || response.len() > MAX_RESPONSE_LEN {
+            return Err(ApiError::bad_request(
+                "the human check response is missing or too long",
+            ));
+        }
+        match self.verify(enabled, response).await {
+            Ok(()) => Ok(()),
+            Err(VerifyError::Failed) => Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "the human check failed; try again",
+            )),
+            Err(VerifyError::Unreachable) => Err(ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "the human check is unavailable; try again later",
+            )),
+        }
+    }
+
     async fn verify(&self, enabled: &Enabled, response: &str) -> Result<(), VerifyError> {
         let reply = enabled
             .client

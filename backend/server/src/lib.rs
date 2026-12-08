@@ -12,6 +12,7 @@ mod data_service;
 mod details;
 mod discord_clubs;
 mod features;
+mod feedback;
 mod frontend;
 mod human;
 mod limits;
@@ -49,6 +50,9 @@ pub use data_service::{
 pub use details::{club_weight, ClubDetails, DetailConfig, SharedPool, StoredClub};
 pub use discord_clubs::club_lookup;
 pub use features::Features;
+pub use feedback::{
+    router as feedback_router, Feedback, FeedbackLimits, WebhookUrl, FEEDBACK_PATH, MESSAGE_MAX,
+};
 pub use frontend::{CONTENT_SECURITY, CONTENT_SECURITY_WITH_ANALYTICS};
 pub use human::{HumanCheck, SigningKey, TurnstileSecret, TOKEN_COOKIE, TOKEN_LIFETIME};
 pub use limits::{limit_discord, RateLimits};

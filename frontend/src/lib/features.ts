@@ -2,6 +2,7 @@
 
 import { loadWebAnalytics } from './analytics';
 import { fetchFeatures, type Features, type RequestOptions } from './api';
+import { feedbackForm } from './feedback.svelte';
 import { language } from './language.svelte';
 
 const STORAGE_KEY = 'uma-stable-match:features';
@@ -10,7 +11,7 @@ const sessionStore = (): Storage | null =>
   typeof sessionStorage === 'undefined' ? null : sessionStorage;
 
 /**
- * Offers Japanese and loads the analytics beacon if the server has them on. Asks the server once
+ * Offers Japanese and the feedback form, and loads the analytics beacon if the server has them on. Asks the server once
  * per session and reuses the answer. A failed request leaves them all off and asks again next time.
  */
 export function applyFeatures(
@@ -33,6 +34,7 @@ export function applyFeatures(
 
 function switchOn(found: Features): void {
   language.japaneseEnabled = found.japanese;
+  feedbackForm.enabled = found.feedback;
   if (found.webAnalytics !== null) {
     loadWebAnalytics(found.webAnalytics);
   }
@@ -43,10 +45,10 @@ function savedFeatures(storage: Storage | null): Features | null {
     const raw = storage?.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (typeof parsed.japanese !== 'boolean') return null;
+    if (typeof parsed.japanese !== 'boolean' || typeof parsed.feedback !== 'boolean') return null;
     const token = parsed.webAnalytics;
     if (token !== null && (typeof token !== 'string' || token === '')) return null;
-    return { japanese: parsed.japanese, webAnalytics: token };
+    return { japanese: parsed.japanese, webAnalytics: token, feedback: parsed.feedback };
   } catch {
     return null;
   }
