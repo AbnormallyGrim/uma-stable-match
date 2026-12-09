@@ -6,11 +6,11 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 use uma_stable_match_server::{
     feedback_router, AppState, Cache, ClubDetails, DetailConfig, Feedback, FeedbackLimits,
-    HumanCheck, MatchSettings, PaceLookup, RateLimits, SharedPool, SigningKey, TurnstileSecret,
-    WebhookUrl, DEFAULT_PACE_TTL, FEEDBACK_PATH, MESSAGE_MAX,
+    FeedbackWebhooks, HumanCheck, MatchSettings, PaceLookup, RateLimits, SharedPool, SigningKey,
+    TurnstileSecret, WebhookUrl, DEFAULT_PACE_TTL, FEEDBACK_PATH, MESSAGE_MAX,
 };
 use uma_stable_match_umamoe_client::{ApiKey, Client, ClientConfig};
-use wiremock::matchers::{body_partial_json, method, path};
+use wiremock::matchers::{body_partial_json, method, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const LIMITS: FeedbackLimits = FeedbackLimits {
@@ -24,15 +24,23 @@ struct Setup {
     app: axum::Router,
 }
 
-async fn setup(limits: FeedbackLimits) -> Setup {
-    setup_with(limits, 200).await
+fn webhook(name: &str) -> WebhookUrl {
+    WebhookUrl::parse(&format!("https://discord.com/api/webhooks/1/{name}")).unwrap()
 }
 
-async fn setup_with(limits: FeedbackLimits, webhook_status: u16) -> Setup {
+async fn setup(limits: FeedbackLimits) -> Setup {
+    setup_with(limits, 200, FeedbackWebhooks::new(webhook("made-up"))).await
+}
+
+async fn setup_with(
+    limits: FeedbackLimits,
+    webhook_status: u16,
+    webhooks: FeedbackWebhooks,
+) -> Setup {
     let discord = MockServer::start().await;
     let turnstile = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/webhook"))
+        .and(path_regex("^/api/webhooks/1/"))
         .respond_with(ResponseTemplate::new(webhook_status).set_body_json(json!({ "id": "1" })))
         .mount(&discord)
         .await;
@@ -65,9 +73,7 @@ async fn setup_with(limits: FeedbackLimits, webhook_status: u16) -> Setup {
         paces: PaceLookup::new(client, DEFAULT_PACE_TTL),
         limits: RateLimits::new(10_000, 10_000, true),
     };
-    let webhook = WebhookUrl::parse("https://discord.com/api/webhooks/1/made-up").unwrap();
-    let feedback =
-        Feedback::new(webhook, limits).with_webhook_url(format!("{}/webhook", discord.uri()));
+    let feedback = Feedback::new(webhooks, limits).with_discord_origin(&discord.uri());
     Setup {
         app: feedback_router(state, feedback),
         discord,
@@ -124,6 +130,7 @@ async fn waits_for_discord_to_confirm() {
     let setup = setup(LIMITS).await;
     send(&setup.app, "203.0.113.1", valid("x")).await;
     let requests = setup.discord.received_requests().await.unwrap();
+    assert_eq!(requests[0].url.path(), "/api/webhooks/1/made-up");
     assert_eq!(requests[0].url.query(), Some("wait=true"));
 }
 
@@ -257,7 +264,7 @@ async fn sanitizes_the_message_and_drops_odd_pages() {
 
 #[tokio::test]
 async fn reports_when_discord_refuses() {
-    let setup = setup_with(LIMITS, 500).await;
+    let setup = setup_with(LIMITS, 500, FeedbackWebhooks::new(webhook("made-up"))).await;
     assert_eq!(
         send(&setup.app, "203.0.113.1", valid("x")).await,
         StatusCode::BAD_GATEWAY
@@ -318,4 +325,62 @@ async fn other_is_no_longer_a_category() {
     assert!(send(&setup.app, "203.0.113.1", body)
         .await
         .is_client_error());
+}
+
+async fn posted_paths(discord: &MockServer) -> Vec<String> {
+    discord
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| request.url.path().to_owned())
+        .collect()
+}
+
+fn of_category(category: &str) -> Value {
+    json!({ "category": category, "message": "x", "response": "good" })
+}
+
+#[tokio::test]
+async fn posts_each_category_to_its_own_webhook() {
+    let webhooks = FeedbackWebhooks {
+        bug: Some(webhook("bugs")),
+        idea: Some(webhook("ideas")),
+        ..FeedbackWebhooks::new(webhook("made-up"))
+    };
+    let setup = setup_with(LIMITS, 200, webhooks).await;
+    for (visitor, category) in [
+        ("203.0.113.1", "bug"),
+        ("203.0.113.2", "idea"),
+        ("203.0.113.3", "feedback"),
+    ] {
+        assert_eq!(
+            send(&setup.app, visitor, of_category(category)).await,
+            StatusCode::NO_CONTENT
+        );
+    }
+    assert_eq!(
+        posted_paths(&setup.discord).await,
+        [
+            "/api/webhooks/1/bugs",
+            "/api/webhooks/1/ideas",
+            "/api/webhooks/1/made-up"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn categories_without_their_own_webhook_use_the_default() {
+    let webhooks = FeedbackWebhooks {
+        bug: Some(webhook("bugs")),
+        ..FeedbackWebhooks::new(webhook("made-up"))
+    };
+    let setup = setup_with(LIMITS, 200, webhooks).await;
+    for (visitor, category) in [("203.0.113.1", "idea"), ("203.0.113.2", "feedback")] {
+        send(&setup.app, visitor, of_category(category)).await;
+    }
+    assert_eq!(
+        posted_paths(&setup.discord).await,
+        ["/api/webhooks/1/made-up", "/api/webhooks/1/made-up"]
+    );
 }

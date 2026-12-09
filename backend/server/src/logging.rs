@@ -137,7 +137,8 @@ where
 /// Counts every warning and error as `log_events_total`, by level, the file and line that logged
 /// it, its message and the error it carried (the `error`, `umamoe_error`, `reason` or `panic`
 /// field), so a dashboard can say what went wrong as well as where. A panic is counted at the line
-/// that panicked. Long values are cut short, and once [`MAX_DISTINCT`] different label sets have
+/// that panicked, and a line forwarded from the `log` crate at the line its `log.file` and
+/// `log.line` fields name. Long values are cut short, and once [`MAX_DISTINCT`] different label sets have
 /// been counted, new ones are counted together under [`TOO_MANY`], so a message that varies, such
 /// as one holding an ID, can't grow the metric without limit.
 #[derive(Default)]
@@ -171,9 +172,11 @@ impl<S: Subscriber> Layer<S> for CountProblems {
         };
         let mut fields = Fields::default();
         event.record(&mut fields);
-        let (file, line) = match fields.location.as_deref().and_then(|l| l.rsplit_once(':')) {
-            Some((file, line)) => (file.to_owned(), line.to_owned()),
-            None => (
+        let location = fields.location.as_deref().and_then(|l| l.rsplit_once(':'));
+        let (file, line) = match (location, fields.log_file.take()) {
+            (Some((file, line)), _) => (file.to_owned(), line.to_owned()),
+            (None, Some(file)) => (file, fields.log_line.take().unwrap_or_default()),
+            (None, None) => (
                 metadata.file().unwrap_or_default().to_owned(),
                 metadata
                     .line()
@@ -228,6 +231,8 @@ struct Fields {
     error: String,
     error_rank: usize,
     location: Option<String>,
+    log_file: Option<String>,
+    log_line: Option<String>,
 }
 
 impl Fields {
@@ -236,6 +241,8 @@ impl Fields {
         match name {
             "message" => self.message = value,
             "location" => self.location = Some(value),
+            "log.file" => self.log_file = Some(value),
+            "log.line" => self.log_line = Some(value),
             _ => {
                 if let Some(rank) = ERRORS.iter().position(|e| *e == name) {
                     if self.error.is_empty() || rank < self.error_rank {

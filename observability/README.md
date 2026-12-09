@@ -141,7 +141,7 @@ Every dashboard links to the other three at the top, keeping the time range. The
 | Overview | Searches | Searches in the dashboard's time range, the total since launch, the same by status code, and searches per hour |
 | | Health | Redis up or down, time since the last successful scan, and uma.moe calls without a 2xx answer in the last hour |
 | | Web traffic | Requests per second by route and status code, error responses, response times, rate-limited visitors and a count of each status code in the dashboard's time range |
-| | Errors | Warnings and errors logged per hour, and a table of them by app and the file and line that logged them. Each file links to [Sentry Logs](#links-to-sentry) |
+| | Errors | Warnings and errors logged per hour, and a table of them by app, message, the error they carried, and the file and line that logged them. Each message and file links to [Sentry Logs](#links-to-sentry) |
 | Search quality | Search depth | How deep into the rankings searches go (worst shortlisted and top-pick rank, median and 90th percentile), the share of searches that reached the slowest clubs in the pool, and searches by deepest shortlisted rank |
 | | Club pool | Clubs in the pool, clubs with an exact median, and the calibration factor and samples |
 | Data pipeline | Scan | Phase, clubs listed, time since the last successful scan, scans finished, scan duration, and what the instance did when a scan was due |
@@ -157,7 +157,7 @@ Per-hour bars line up with whole hours, so they fill in once there's an hour of 
 
 ### Links to Sentry
 
-With the server sending logs to Sentry (`SENTRY_DSN`), the Overview links straight to them. Each file in the Errors table opens Sentry Logs filtered to that row's app, file and line. **Warnings and errors in Sentry** at the top opens every warning and error from the apps chosen in the picker. Both cover the dashboard's time range.
+With the server sending logs to Sentry (`SENTRY_DSN`), the Overview links straight to them. Each message and file in the Errors table opens Sentry Logs filtered to that row's app, file and line. **Warnings and errors in Sentry** at the top opens every warning and error from the apps chosen in the picker. Both cover the dashboard's time range.
 
 The links find an app's logs by their `fly.app` attribute, which the server adds on Fly.io, so every app needs a build that adds it and its own `SENTRY_DSN`. Logs sent before that, and logs from a local server, have no `fly.app`, so the links don't find them. The links point at the `uma-stable-match` organization and the `uma-stable-match-server` project; edit them in the dashboard if yours differ.
 

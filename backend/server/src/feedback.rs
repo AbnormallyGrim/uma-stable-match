@@ -1,4 +1,5 @@
-//! The feedback form: a visitor's message, posted to a private Discord channel through a webhook.
+//! The feedback form: a visitor's message, posted to a private Discord channel through a webhook,
+//! optionally one channel per category.
 //! See the README's Feedback section.
 
 use std::fmt;
@@ -40,7 +41,7 @@ const WEBHOOK_PREFIXES: [&str; 2] = [
     "https://discordapp.com/api/webhooks/",
 ];
 
-/// The Discord webhook that receives feedback. `Debug` output hides it.
+/// A Discord webhook that receives feedback. `Debug` output hides it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct WebhookUrl(String);
 
@@ -65,6 +66,37 @@ impl fmt::Debug for WebhookUrl {
     }
 }
 
+/// Where each category is posted: its own webhook if set, else `default`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedbackWebhooks {
+    /// Takes feedback, and bugs or ideas when they have no webhook of their own.
+    pub default: WebhookUrl,
+    /// Bug reports.
+    pub bug: Option<WebhookUrl>,
+    /// Ideas.
+    pub idea: Option<WebhookUrl>,
+}
+
+impl FeedbackWebhooks {
+    /// Every category posted to `default`.
+    pub fn new(default: WebhookUrl) -> Self {
+        Self {
+            default,
+            bug: None,
+            idea: None,
+        }
+    }
+
+    fn for_category(&self, category: Category) -> &WebhookUrl {
+        let own = match category {
+            Category::Bug => self.bug.as_ref(),
+            Category::Idea => self.idea.as_ref(),
+            Category::Feedback => None,
+        };
+        own.unwrap_or(&self.default)
+    }
+}
+
 /// How often feedback may be sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FeedbackLimits {
@@ -83,10 +115,10 @@ impl Default for FeedbackLimits {
     }
 }
 
-/// The feedback form's webhook and counters. Clones share the same counters.
+/// The feedback form's webhooks and counters. Clones share the same counters.
 #[derive(Clone)]
 pub struct Feedback {
-    webhook: WebhookUrl,
+    webhooks: FeedbackWebhooks,
     client: reqwest::Client,
     visitors: Arc<DefaultKeyedRateLimiter<IpAddr>>,
     people: Arc<DefaultKeyedRateLimiter<u64>>,
@@ -100,8 +132,8 @@ impl fmt::Debug for Feedback {
 }
 
 impl Feedback {
-    /// Feedback posted to `webhook`, sent no more often than `limits` allow.
-    pub fn new(webhook: WebhookUrl, limits: FeedbackLimits) -> Self {
+    /// Feedback posted to `webhooks`, sent no more often than `limits` allow.
+    pub fn new(webhooks: FeedbackWebhooks, limits: FeedbackLimits) -> Self {
         let client = reqwest::Client::builder()
             .timeout(POST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
@@ -109,7 +141,7 @@ impl Feedback {
             .expect("the HTTP client builds with default settings");
         let per_visitor = Quota::per_hour(at_least_one(limits.per_visitor_per_hour));
         Self {
-            webhook,
+            webhooks,
             client,
             visitors: Arc::new(DefaultKeyedRateLimiter::keyed(per_visitor)),
             people: Arc::new(DefaultKeyedRateLimiter::keyed(per_visitor)),
@@ -119,9 +151,23 @@ impl Feedback {
         }
     }
 
-    /// Posts to `url` instead of the configured webhook, for tests.
-    pub fn with_webhook_url(mut self, url: impl Into<String>) -> Self {
-        self.webhook = WebhookUrl(url.into());
+    /// Posts to `origin` (such as `http://127.0.0.1:1234`) instead of Discord, keeping each
+    /// webhook's path, for tests.
+    pub fn with_discord_origin(mut self, origin: &str) -> Self {
+        let swap = |url: &mut WebhookUrl| {
+            let path = WEBHOOK_PREFIXES
+                .iter()
+                .find_map(|prefix| url.0.strip_prefix(prefix.trim_end_matches("api/webhooks/")))
+                .unwrap_or_default();
+            url.0 = format!("{}/{path}", origin.trim_end_matches('/'));
+        };
+        swap(&mut self.webhooks.default);
+        for url in [&mut self.webhooks.bug, &mut self.webhooks.idea]
+            .into_iter()
+            .flatten()
+        {
+            swap(url);
+        }
         self
     }
 }
@@ -264,7 +310,10 @@ async fn accept(
     );
     let sent = feedback
         .client
-        .post(format!("{}?wait=true", feedback.webhook.0))
+        .post(format!(
+            "{}?wait=true",
+            feedback.webhooks.for_category(submission.category).0
+        ))
         .json(&json!({
             "content": content,
             "flags": SUPPRESS_EMBEDS,
