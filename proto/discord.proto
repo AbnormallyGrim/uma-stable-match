@@ -16,8 +16,10 @@ service Discord {
   rpc UnlinkClub(ClubRequest) returns (DepartureResponse);
   // Changes a club's settings, only while it's still linked to `guild_id`.
   rpc UpdateClub(UpdateClubRequest) returns (DoneResponse);
-  // For each club, whether it's linked, open and has no problem.
+  // For each of up to 500 clubs, whether it's linked, open and has no problem.
   rpc TakesApplications(ClubsRequest) returns (FlagsResponse);
+  // Every club that's linked, open and has no problem, lowest ID first.
+  rpc ClubsTakingApplications(EmptyRequest) returns (ClubsResponse);
   // A linked club's settings.
   rpc GetClub(ClubRequest) returns (GetClubResponse);
   // The clubs linked to a server, lowest ID first.
@@ -96,6 +98,8 @@ service Discord {
   // Whether a session hasn't been ended. Done if it's still valid.
   rpc SessionValid(SessionValidRequest) returns (DoneResponse);
 }
+
+message EmptyRequest {}
 
 message EmptyResponse {}
 

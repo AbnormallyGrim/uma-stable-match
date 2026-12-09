@@ -7,7 +7,7 @@
 //!
 //! Neither key has a TTL, which keeps them out of `volatile-lru` eviction.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use redis::aio::ConnectionManager;
@@ -295,7 +295,8 @@ impl ClubStore {
         Ok(changed == 1)
     }
 
-    /// For each club, whether it is linked, takes applications and has no setup problem.
+    /// For each club, whether it is linked, takes applications and has no setup problem. The data
+    /// service takes up to 500 clubs per call; see [`Self::taking_applications_among`] for more.
     pub async fn takes_applications(&self, club_ids: &[u64]) -> Result<Vec<bool>, StoreError> {
         if self.dev_guild.is_some() {
             return Ok(vec![true; club_ids.len()]);
@@ -310,6 +311,43 @@ impl ClubStore {
             }),
             |reply| reply.flags
         );
+        self.takes_applications_in_redis(club_ids).await
+    }
+
+    /// The clubs among `club_ids` that are linked, take applications and have no setup problem,
+    /// in the order given. Asks the data service for every such club, so `club_ids` can be any
+    /// length.
+    pub async fn taking_applications_among(
+        &self,
+        club_ids: &[u64],
+    ) -> Result<Vec<u64>, StoreError> {
+        if self.dev_guild.is_some() {
+            return Ok(club_ids.to_vec());
+        }
+        if club_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        from_data!(
+            self,
+            clubs_taking_applications(proto::EmptyRequest {}),
+            |reply| {
+                let taking: HashSet<u64> = reply.circle_ids.into_iter().collect();
+                club_ids
+                    .iter()
+                    .copied()
+                    .filter(|id| taking.contains(id))
+                    .collect()
+            }
+        );
+        let flags = self.takes_applications_in_redis(club_ids).await?;
+        Ok(club_ids
+            .iter()
+            .zip(flags)
+            .filter_map(|(id, takes)| takes.then_some(*id))
+            .collect())
+    }
+
+    async fn takes_applications_in_redis(&self, club_ids: &[u64]) -> Result<Vec<bool>, StoreError> {
         let mut pipeline = redis::pipe();
         for club_id in club_ids {
             pipeline

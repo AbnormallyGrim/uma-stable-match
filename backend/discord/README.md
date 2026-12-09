@@ -139,6 +139,7 @@ Many clubs can share a server, and a club is linked to one server at a time:
 - A new link starts open and with auto-join on (`open` and `auto_join` are set only if the club has none, so a moved club keeps its choices).
 - `update(club_id, server_id, &SettingsUpdate)` changes the category, auto-join, open or ticket name fields, and only while the club is still linked to `server_id`, so a club that moved meanwhile isn't changed. It returns whether it did.
 - `takes_applications(club_ids)` says for each club whether it is linked, open and has no setup problem, in one round trip. The server adds the club's own join style and spots to decide the `applications` badge.
+- `taking_applications_among(club_ids)` keeps the clubs among `club_ids` that `takes_applications` would mark, for the Quick Apply filter. The data service takes up to 500 clubs per `takes_applications` call, so this asks it for every club taking applications instead, and works for any number of clubs.
 - `unlink(club_id)` deletes the club's hash and takes it out of its server's set, returning the `Departure` if it was linked. A `remaining` of 0 means no club needs the bot on that server any more.
 - `club(club_id)` reads the `ClubRecord`, and `clubs_on(server_id)` lists a server's clubs, lowest ID first.
 - `with_dev_guild(server_id)` makes the store answer as if every club were open in that server, for trying applications on one's own machine. Only the ticket name is still read from Redis, so a leader's choice shows. The server only allows it on a `localhost` address.
