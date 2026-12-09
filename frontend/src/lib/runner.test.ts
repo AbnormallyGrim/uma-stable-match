@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type RecommendationQuery, type Recommendations } from './api';
 import {
   DEFAULT_RATE_LIMIT_WAIT,
+  SCAN_NOT_READY,
   SearchRunner,
   type RunnerOptions,
   type SearchState,
@@ -31,9 +32,10 @@ const ok =
   () =>
     Promise.resolve(recommendations({ total }));
 const fail =
-  (status: number, retryAfter: number | null = null) =>
+  (status: number, retryAfter: number | null = null, code: string | null = null) =>
   () =>
-    Promise.reject(new ApiError('http', `status ${status}`, status, retryAfter));
+    Promise.reject(new ApiError('http', `status ${status}`, status, retryAfter, code));
+const scanning = fail(503, null, SCAN_NOT_READY);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -54,7 +56,7 @@ describe('SearchRunner', () => {
   });
 
   it('retries a 503 after counting down, then succeeds', async () => {
-    const { runner, fetch, last } = setup([fail(503), ok()]);
+    const { runner, fetch, last } = setup([scanning, ok()]);
     runner.run(query);
     await vi.advanceTimersByTimeAsync(0);
     expect(last().status).toEqual({ phase: 'waiting-for-scan', retryIn: 2 });
@@ -69,7 +71,7 @@ describe('SearchRunner', () => {
   });
 
   it('uses longer delays for later 503s and gives up when they run out', async () => {
-    const { runner, fetch, last } = setup([fail(503), fail(503), fail(503)]);
+    const { runner, fetch, last } = setup([scanning, scanning, scanning]);
     runner.run(query);
     await vi.advanceTimersByTimeAsync(2000);
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -79,8 +81,17 @@ describe('SearchRunner', () => {
     expect(last().status).toEqual({ phase: 'error', message: scanStillLoading() });
   });
 
-  it('retries a 503 straight away with retryNow', async () => {
+  it('reports another 503 straight away instead of waiting for a scan', async () => {
     const { runner, fetch, last } = setup([fail(503), ok()]);
+    runner.run(query);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last().status).toMatchObject({ phase: 'error', message: { canRetry: true } });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a 503 straight away with retryNow', async () => {
+    const { runner, fetch, last } = setup([scanning, ok()]);
     runner.run(query);
     await vi.advanceTimersByTimeAsync(0);
     runner.retryNow();
@@ -154,7 +165,7 @@ describe('SearchRunner', () => {
   });
 
   it('stops counting down when disposed', async () => {
-    const { runner, fetch } = setup([fail(503), ok()]);
+    const { runner, fetch } = setup([scanning, ok()]);
     runner.run(query);
     await vi.advanceTimersByTimeAsync(0);
     runner.dispose();

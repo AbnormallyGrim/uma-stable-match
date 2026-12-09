@@ -577,7 +577,7 @@ The [scoring README](../scoring/README.md) explains every value.
 
 #### Errors
 
-Errors come back as `{"error": "..."}`. Errors about the trainer lookup also have a `code` that stays the same when the message changes, so clients can switch on it:
+Errors come back as `{"error": "..."}`. Errors about the trainer lookup, and the wait for the first scan, also have a `code` that stays the same when the message changes, so clients can switch on it:
 
 | Code | Status | When |
 |---|---|---|
@@ -586,6 +586,7 @@ Errors come back as `{"error": "..."}`. Errors about the trainer lookup also hav
 | `no_fan_data` | `422` | uma.moe has the trainer's profile but no club or fan history for them yet, as for a new account |
 | `not_enough_data` | `422` | The trainer has too little fan data this month to work out a pace |
 | `upstream` | `502` | uma.moe couldn't be reached, or a club the lookup needed failed to load |
+| `scan_not_ready` | `503` | The first scan hasn't listed the clubs yet. Try again shortly |
 
 All errors:
 
@@ -597,7 +598,7 @@ All errors:
 | `422` | `no_fan_data` or `not_enough_data` |
 | `502` | `upstream` |
 | `429` | Too many requests from this visitor. The `Retry-After` header says how many seconds to wait |
-| `503` | The first scan hasn't listed the clubs yet. Try again shortly |
+| `503` | `scan_not_ready`, or with `quick_apply=true`, the clubs taking applications couldn't be checked. Try again shortly |
 | `504` | The request took longer than 30 seconds. See [Request timeout](#request-timeout) |
 
 ### Club page

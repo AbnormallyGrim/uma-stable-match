@@ -50,6 +50,14 @@ describe('describeError', () => {
     });
   });
 
+  it('shows a 503 that is not the scan as a general problem, with a retry', () => {
+    expect(describeError(http(503, "couldn't check which clubs take applications"))).toMatchObject({
+      title: 'Something went wrong',
+      detail: 'Try again in a moment.',
+      canRetry: true,
+    });
+  });
+
   it('offers a retry for temporary problems', () => {
     expect(describeError(http(502))).toMatchObject({
       title: "Couldn't reach uma.moe",

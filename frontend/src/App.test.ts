@@ -231,7 +231,7 @@ describe('App states', () => {
     stubApi(() => {
       calls += 1;
       return calls === 1
-        ? json({ error: 'no scan results yet; try again shortly' }, 503)
+        ? json({ error: 'no scan results yet; try again shortly', code: 'scan_not_ready' }, 503)
         : json(recommendations(2));
     });
     setUrl('?pace=5000000');

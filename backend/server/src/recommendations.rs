@@ -34,6 +34,8 @@ use crate::priors::CLUB_PRIOR_K;
 const CLUB_URL: &str = "https://uma.moe/circles/";
 const DEFAULT_LIMIT: u32 = 50;
 const TOP_PICKS: usize = 10;
+// The `code` of the 503 sent before the first scan has listed the clubs.
+const SCAN_NOT_READY: &str = "scan_not_ready";
 // Each search scores this many times `shortlist_size` nearest clubs, if they're cached.
 const SCORED_PER_SHORTLISTED: usize = 2;
 
@@ -353,10 +355,13 @@ async fn search(
     options.balance_weight = balance_weight;
     let (updated_at, month) = match state.cache.snapshot() {
         Some(snapshot) => (snapshot.scanned_at, snapshot.month.clone()),
-        None => state.details.listing().ok_or(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "no scan results yet; try again shortly",
-        ))?,
+        None => state.details.listing().ok_or(
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "no scan results yet; try again shortly",
+            )
+            .with_code(SCAN_NOT_READY),
+        )?,
     };
     let (pace, trainer_id, own_club_id) = match source {
         PaceSource::Given(pace) => (pace, None, None),
