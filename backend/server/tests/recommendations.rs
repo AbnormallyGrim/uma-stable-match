@@ -180,6 +180,7 @@ async fn unavailable_before_first_scan() {
     let (status, body) = get(&unscanned(), "?pace=7600000").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["error"], "no scan results yet; try again shortly");
+    assert_eq!(body["code"], "scan_not_ready");
 }
 
 #[tokio::test]

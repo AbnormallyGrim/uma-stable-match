@@ -151,6 +151,22 @@ describe('fetchRecommendations', () => {
     expect(error.retryAfter).toBe(20);
   });
 
+  it("keeps the server's error code", async () => {
+    const fetch = fetchReturning(
+      json({ error: 'no scan results yet', code: 'scan_not_ready' }, { status: 503 }),
+    );
+    const error = await rejection(fetchRecommendations({ source: { pace: 1 } }, { fetch }));
+    expect(error.code).toBe('scan_not_ready');
+
+    const plain = await rejection(
+      fetchRecommendations(
+        { source: { pace: 1 } },
+        { fetch: fetchReturning(json({ error: 'x' }, { status: 503 })) },
+      ),
+    );
+    expect(plain.code).toBeNull();
+  });
+
   it('ignores a Retry-After that is not whole seconds', async () => {
     const fetch = fetchReturning(
       json({ error: 'busy' }, { status: 503, headers: { 'Retry-After': 'soon' } }),

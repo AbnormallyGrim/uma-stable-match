@@ -171,23 +171,29 @@ export interface RecommendationQuery {
 /** Why a request failed. */
 export type ApiErrorKind = 'http' | 'network' | 'timeout' | 'invalid-response' | 'human-check';
 
-/** A failed API request. `status` and `retryAfter` (seconds) are set for `http` errors. */
+/**
+ * A failed API request. `status`, `retryAfter` (seconds) and the server's `code`, when it sent
+ * one, are set for `http` errors.
+ */
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status: number | null;
   readonly retryAfter: number | null;
+  readonly code: string | null;
 
   constructor(
     kind: ApiErrorKind,
     message: string,
     status: number | null = null,
     retryAfter: number | null = null,
+    code: string | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
     this.kind = kind;
     this.status = status;
     this.retryAfter = retryAfter;
+    this.code = code;
   }
 }
 
@@ -370,7 +376,11 @@ async function httpError(response: Response): Promise<ApiError> {
     body !== null && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
       ? body.error
       : `Request failed with status ${response.status}.`;
-  return new ApiError('http', message, response.status, retryAfter(response));
+  const code =
+    body !== null && typeof body === 'object' && 'code' in body && typeof body.code === 'string'
+      ? body.code
+      : null;
+  return new ApiError('http', message, response.status, retryAfter(response), code);
 }
 
 /** The response's `Retry-After` in seconds, or `null` without a whole number of them. */

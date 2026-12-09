@@ -94,6 +94,8 @@ function describeStatus(error: ApiError): ErrorMessage {
         () => t('error.umamoe.detail'),
         true,
       );
+    case 503:
+      return generic();
     default:
       return generic(() => error.message);
   }

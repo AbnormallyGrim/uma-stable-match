@@ -5,6 +5,8 @@ import { describeError, scanStillLoading, type ErrorMessage } from './states';
 
 /** Seconds to wait before each retry while the first scan runs (about 2 minutes in total). */
 export const RETRY_DELAYS = [5, 10, 20, 30, 30, 30];
+/** The `code` of the server's 503 while the first scan runs. */
+export const SCAN_NOT_READY = 'scan_not_ready';
 /** Seconds to wait after a 429 without a `Retry-After` header. */
 export const DEFAULT_RATE_LIMIT_WAIT = 10;
 
@@ -38,8 +40,9 @@ export interface RunnerOptions {
 }
 
 /**
- * Runs searches and handles waiting: retries automatically while the first scan runs (503),
- * counts down after a rate limit (429) and describes other errors.
+ * Runs searches and handles waiting: retries automatically while the first scan runs (503 with
+ * `scan_not_ready`), counts down after a rate limit (429) and describes other errors, including
+ * other 503s.
  *
  * Starting a new search cancels any earlier request and pending retry.
  */
@@ -108,7 +111,7 @@ export class SearchRunner {
   }
 
   private handleError(error: unknown) {
-    if (error instanceof ApiError && error.status === 503) {
+    if (error instanceof ApiError && error.status === 503 && error.code === SCAN_NOT_READY) {
       const delay = this.delays[this.attempt];
       if (delay === undefined) {
         this.update({ phase: 'error', message: scanStillLoading() });
