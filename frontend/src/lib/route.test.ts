@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   isDeckCollectionRoute,
+  isDeckTiersRoute,
   clubPath,
   clubRoute,
   isWishlistRoute,
@@ -273,5 +274,13 @@ describe('isDeckCollectionRoute', () => {
     expect(isDeckCollectionRoute('/deck-planner/collection')).toBe(true);
     expect(isDeckCollectionRoute('/deck-planner/collection/')).toBe(true);
     expect(isDeckCollectionRoute('/deck-planner')).toBe(false);
+  });
+});
+
+describe('isDeckTiersRoute', () => {
+  it('matches the tier list page, with or without a trailing slash', () => {
+    expect(isDeckTiersRoute('/deck-planner/tiers')).toBe(true);
+    expect(isDeckTiersRoute('/deck-planner/tiers/')).toBe(true);
+    expect(isDeckTiersRoute('/deck-planner/tiers/x')).toBe(false);
   });
 });

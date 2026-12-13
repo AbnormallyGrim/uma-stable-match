@@ -1,0 +1,231 @@
+/**
+ * The Deck Planner's general tier list, as published to the server: every released card's score,
+ * rank and tier at each limit break, per scenario. Read once per visit, like the card pool.
+ */
+
+import { ApiError, getJson, type RequestOptions } from './api';
+import {
+  CARD_TYPES,
+  MAX_LIMIT_BREAK,
+  RARITIES,
+  type CardPool,
+  type CardType,
+  type PoolCard,
+  type Rarity,
+} from './card-pool';
+
+/** The tiers from the best. Each is a share of the card type at one limit break. */
+export const TIERS = ['SS', 'S', 'A', 'B', 'C', 'D'] as const;
+export type Tier = (typeof TIERS)[number];
+
+/** A card's place at one limit break. */
+export interface TierEntry {
+  /** What the card adds to an average deck. */
+  score: number;
+  /** 1 for the best of its type at this limit break; equal scores share a rank. */
+  rank: number;
+  tier: Tier;
+}
+
+/** One card in a scenario's tier list. */
+export interface TierCard {
+  id: number;
+  type: CardType;
+  rarity: Rarity;
+  /** How many skills it can hint. */
+  hintSkills: number;
+  /** LB0 to MLB. */
+  byLimitBreak: [TierEntry, TierEntry, TierEntry, TierEntry, TierEntry];
+}
+
+/** One scenario's tier list. */
+export interface ScenarioTiers {
+  id: number;
+  name: string;
+  cards: TierCard[];
+}
+
+/** The tier lists of one published version. */
+export interface TierList {
+  version: string;
+  /** The game data version it was ranked from. */
+  gameVersion: number | null;
+  scenarios: ScenarioTiers[];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isId = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+function entry(value: unknown): TierEntry | null {
+  if (
+    !isRecord(value) ||
+    typeof value.score !== 'number' ||
+    !Number.isFinite(value.score) ||
+    !isId(value.rank) ||
+    !TIERS.includes(value.tier as Tier)
+  ) {
+    return null;
+  }
+  return { score: value.score, rank: value.rank, tier: value.tier as Tier };
+}
+
+function card(value: unknown): TierCard | null {
+  if (!isRecord(value) || !isId(value.id)) return null;
+  const type = value.type as CardType;
+  const rarity = value.rarity as Rarity;
+  const entries = Array.isArray(value.by_limit_break) ? value.by_limit_break.map(entry) : [];
+  if (
+    !CARD_TYPES.includes(type) ||
+    !RARITIES.includes(rarity) ||
+    entries.length !== MAX_LIMIT_BREAK + 1 ||
+    entries.some((e) => e === null)
+  ) {
+    return null;
+  }
+  const hints = value.hint_skills;
+  return {
+    id: value.id,
+    type,
+    rarity,
+    hintSkills: typeof hints === 'number' && Number.isSafeInteger(hints) && hints >= 0 ? hints : 0,
+    byLimitBreak: entries as TierCard['byLimitBreak'],
+  };
+}
+
+function scenario(value: unknown): ScenarioTiers | null {
+  if (!isRecord(value) || !isId(value.id) || !Array.isArray(value.cards)) return null;
+  return {
+    id: value.id,
+    name: typeof value.name === 'string' && value.name ? value.name : `#${value.id}`,
+    cards: value.cards.map(card).filter((c) => c !== null),
+  };
+}
+
+/**
+ * Reads a published tier list. Cards and scenarios the page can't use are left out rather than
+ * failing the whole list; a body that isn't a tier list throws.
+ */
+export function parseTierList(body: unknown): TierList {
+  if (!isRecord(body) || typeof body.version !== 'string' || !Array.isArray(body.scenarios)) {
+    throw new ApiError('invalid-response', 'The tier list is not in the expected format.');
+  }
+  return {
+    version: body.version,
+    gameVersion: isId(body.game_version) ? body.game_version : null,
+    scenarios: body.scenarios.map(scenario).filter((s) => s !== null),
+  };
+}
+
+/** The tier list can be as large as the card pool. */
+const TIER_LIST_TIMEOUT_MS = 30_000;
+
+/**
+ * Fetches the current tier list, or `null` while none is published. Throws `ApiError`, such as
+ * `503 not_loaded` while the server is starting.
+ */
+export async function fetchTierList(options: RequestOptions = {}): Promise<TierList | null> {
+  for (let attempt = 0; ; attempt++) {
+    const current = await getJson<unknown>('/api/v1/deck-planner/current', options, null);
+    const version = isRecord(current) ? current.tier_list : null;
+    if (typeof version !== 'string') return null;
+    try {
+      const body = await getJson<unknown>(
+        `/api/v1/deck-planner/tier-list/${encodeURIComponent(version)}`,
+        { timeoutMs: TIER_LIST_TIMEOUT_MS, ...options },
+        null,
+      );
+      return parseTierList(body);
+    } catch (error) {
+      // A publish landed between the two requests: ask for the new version once.
+      if (attempt === 0 && error instanceof ApiError && error.code === 'not_current') continue;
+      throw error;
+    }
+  }
+}
+
+/** What the tier list page shows: a card type in a scenario, at a limit break. */
+export interface TierView {
+  type: CardType;
+  scenario: number;
+  limitBreak: number;
+}
+
+/** Reads a view from the address's query (`type`, `scenario`, `lb`); missing parts are left out. */
+export function readTierView(search: string): Partial<TierView> {
+  const query = new URLSearchParams(search);
+  const view: Partial<TierView> = {};
+  const type = query.get('type') as CardType | null;
+  if (type && CARD_TYPES.includes(type)) view.type = type;
+  const scenario = Number(query.get('scenario'));
+  if (isId(scenario)) view.scenario = scenario;
+  const lb = query.get('lb');
+  if (lb !== null && /^[0-4]$/.test(lb)) view.limitBreak = Number(lb);
+  return view;
+}
+
+/** The query for a view, as `readTierView` reads it. */
+export const tierViewQuery = (view: TierView): string =>
+  `?${new URLSearchParams({ type: view.type, scenario: String(view.scenario), lb: String(view.limitBreak) })}`;
+
+/** A tier list card with its card pool details. */
+export interface RankedCard extends TierCard {
+  card: PoolCard;
+}
+
+/** The card types the tier list has tabs for, in the pages' order. */
+export const TIER_TYPES: CardType[] = CARD_TYPES;
+
+/** Joins a scenario's cards to the card pool, leaving out any the pool doesn't have. */
+export function rankedCards(scenario: ScenarioTiers, pool: CardPool): RankedCard[] {
+  const byId = new Map(pool.cards.map((c) => [c.id, c]));
+  return scenario.cards.flatMap((c) => {
+    const found = byId.get(c.id);
+    return found ? [{ ...c, card: found }] : [];
+  });
+}
+
+/**
+ * The poster's rows: each tier's cards of `type` and `rarities` at `limitBreak`, SSRs first, then
+ * by score.
+ */
+export function tierRows(
+  cards: RankedCard[],
+  type: CardType,
+  limitBreak: number,
+  rarities: readonly Rarity[],
+): { tier: Tier; cards: RankedCard[] }[] {
+  const shown = cards.filter((c) => c.type === type && rarities.includes(c.rarity));
+  return TIERS.map((tier) => ({
+    tier,
+    cards: shown
+      .filter((c) => c.byLimitBreak[limitBreak]!.tier === tier)
+      .sort(
+        (a, b) =>
+          RARITIES.indexOf(a.rarity) - RARITIES.indexOf(b.rarity) ||
+          b.byLimitBreak[limitBreak]!.score - a.byLimitBreak[limitBreak]!.score,
+      ),
+  }));
+}
+
+/** What each copy adds to the score: 0 at LB0, then the gain over the copy before. */
+export function copyGains(card: TierCard): number[] {
+  return card.byLimitBreak.map((e, lb) =>
+    lb === 0 ? 0 : e.score - card.byLimitBreak[lb - 1]!.score,
+  );
+}
+
+/** The limit break whose copy adds the most, or `null` if none adds anything. */
+export function biggestGain(card: TierCard): number | null {
+  const gains = copyGains(card);
+  let best: number | null = null;
+  for (let lb = 1; lb < gains.length; lb++) {
+    if (gains[lb]! > 0 && (best === null || gains[lb]! > gains[best]!)) best = lb;
+  }
+  return best;
+}
+
+/** A score as the page shows it: whole points. */
+export const formatScore = (score: number): string => Math.round(score).toLocaleString();

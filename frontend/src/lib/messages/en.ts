@@ -989,6 +989,46 @@ export const en = {
   'deck.dialog.unique': 'Unique effect',
   'deck.dialog.uniqueFrom': ({ level, lb }: { level: number; lb: string }) =>
     `From level ${level}, reached at ${lb}.`,
+  'deck.tiers.title': 'Support card tier list · Deck Planner',
+  'deck.tiers.heading': 'Support card tier list',
+  'deck.tiers.loading': 'Loading the tier list…',
+  'deck.tiers.missing': 'The tier list isn’t ready yet. Try again later.',
+  'deck.tiers.error': 'We couldn’t load the tier list.',
+  'deck.tiers.scenario': 'Scenario',
+  'deck.tiers.limitBreak': 'Limit break',
+  'deck.tiers.row': ({ tier }: { tier: string }) => `Tier ${tier}`,
+  'deck.tiers.empty': 'No cards in this tier.',
+  'deck.tiers.tile': ({
+    name,
+    rarity,
+    tier,
+    score,
+  }: {
+    name: string;
+    rarity: string;
+    tier: string;
+    score: string;
+  }) => `${name}, ${rarity}: tier ${tier}, score ${score}`,
+  'deck.tiers.gameData': ({ version }: { version: number }) => `game data ${version}`,
+  'deck.tiers.oneMore': ({ gain }: { gain: string }) => `One more copy: ${gain} score,`,
+  'deck.tiers.stays': 'stays',
+  'deck.tiers.full': 'Fully limit broken.',
+  'deck.tiers.clickFor': 'Select it for the effects behind each score.',
+  'deck.tiers.typeCount': ({ type, n }: { type: string; n: number }) =>
+    `${n} ${type} ${n === 1 ? 'card' : 'cards'}`,
+  'deck.tiers.hintable': 'Skills it can hint',
+  'deck.tiers.path': 'Tier at each limit break',
+  'deck.tiers.caption': 'Score, gain, rank and effects at each limit break',
+  'deck.tiers.score': 'Score',
+  'deck.tiers.gain': 'Gain from this copy',
+  'deck.tiers.biggest': 'Biggest jump',
+  'deck.tiers.rankAmong': ({ n, type }: { n: number; type: string }) =>
+    `Rank among ${n} ${type} cards`,
+  'deck.tiers.nextCopy': ({ from, to }: { from: string; to: string }) =>
+    `Next copy (${from} → ${to}):`,
+  'deck.tiers.nextGain': ({ gain }: { gain: string }) => `${gain} score.`,
+  'deck.tiers.nextFrom': ({ gain, effects }: { gain: string; effects: string }) =>
+    `${gain} score, from ${effects}.`,
 };
 
 /** The messages every language provides. */

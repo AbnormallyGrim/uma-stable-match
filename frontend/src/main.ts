@@ -12,10 +12,12 @@ import ClubApplicationsPage from './lib/ClubApplicationsPage.svelte';
 import ClubComparePage from './lib/ClubComparePage.svelte';
 import DeckCollectionPage from './lib/DeckCollectionPage.svelte';
 import LoginPage from './lib/LoginPage.svelte';
+import TierListPage from './lib/TierListPage.svelte';
 import {
   applicationsRoute,
   clubRoute,
   isDeckCollectionRoute,
+  isDeckTiersRoute,
   isLoginRoute,
   isSettingsRoute,
   isWishlistRoute,
@@ -96,6 +98,8 @@ if (!shouldRedirectToLogin) {
     mount(WishlistPage, { target });
   } else if (isDeckCollectionRoute(window.location.pathname)) {
     mount(DeckCollectionPage, { target });
+  } else if (isDeckTiersRoute(window.location.pathname)) {
+    mount(TierListPage, { target });
   } else if (isSettingsPath) {
     mount(SettingsPage, { target });
   } else if (isLoginRoute(window.location.pathname)) {

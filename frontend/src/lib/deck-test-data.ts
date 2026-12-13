@@ -221,3 +221,55 @@ export const cardPool: CardPool = {
     200021: 'Sample Corners',
   },
 };
+
+const entry = (score: number, rank: number, tier: string) => ({ score, rank, tier });
+
+/** A tier list as the server sends it, for the card pool above. */
+export const rawTierList = {
+  version: '1-bbbbbbbbbbbb',
+  game_version: 1,
+  revision: 'test',
+  scenarios: [
+    {
+      id: 1,
+      name: 'Pretend Finale',
+      cards: [
+        {
+          id: 30001,
+          type: 'speed',
+          rarity: 'SSR',
+          hint_skills: 3,
+          by_limit_break: [
+            entry(40, 2, 'A'),
+            entry(55, 1, 'S'),
+            entry(90, 1, 'SS'),
+            entry(95.4, 1, 'SS'),
+            entry(101, 1, 'SS'),
+          ],
+        },
+        {
+          id: 20001,
+          type: 'wit',
+          rarity: 'SR',
+          hint_skills: 1,
+          by_limit_break: [
+            entry(10, 1, 'B'),
+            entry(12, 1, 'B'),
+            entry(14, 1, 'B'),
+            entry(16, 1, 'B'),
+            entry(18, 1, 'B'),
+          ],
+        },
+        // Not in the card pool: left out.
+        {
+          id: 30099,
+          type: 'speed',
+          rarity: 'SSR',
+          hint_skills: 0,
+          by_limit_break: [1, 2, 3, 4, 5].map((n) => entry(n, 1, 'D')),
+        },
+      ],
+    },
+    { id: 2, name: 'Made-Up Cup', cards: [] },
+  ],
+};
