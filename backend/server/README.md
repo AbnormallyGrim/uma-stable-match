@@ -39,6 +39,7 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 | `DISCORD_SIGN_INS_PER_HOUR` | `10` | Trips to and from Discord each visitor can make per hour: returning from a sign-in, and starting an application or an opt-in |
 | `TRUST_FORWARDED_FOR` | `false` | `true` to identify visitors by `X-Forwarded-For`. Only turn this on behind a reverse proxy that sets the header |
 | `ENABLE_JAPANESE` | `false` | `true` to offer the Japanese translation and its language button in the web app. Reported on `GET /api/v1/features` |
+| `ENABLE_DECK_PLANNER` | `false` | `true` to offer the Deck Planner, which is in development. Reported on `GET /api/v1/features`. Off, everything players could see of it is hidden |
 | `WEB_ANALYTICS_TOKEN` | none | A [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/) site token, letters and digits only. Set, the web app loads Cloudflare's beacon and the `Content-Security-Policy` allows it. Reported on `GET /api/v1/features`. Unset, analytics are off |
 | `FRONTEND_DIR` | none | Built frontend to serve, such as `frontend/dist`. Unset, the server serves only the API |
 | `SITE_HOST` | none | Host name to serve a static website on, such as `example.com`. Set it with `SITE_DIR`. See [Serving the website](#serving-the-website) |
@@ -68,7 +69,7 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 Blank values count as unset. These stop the server at startup, with an error message and exit code 1:
 
 - a missing key, or a `HOST` that isn't an IP address (hostnames such as `localhost` aren't accepted)
-- a `PORT` outside 1 to 65535, a `TRUST_FORWARDED_FOR` or `ENABLE_JAPANESE` other than `true` or `false`, or a `LOG_FORMAT` other than `text` or `json`
+- a `PORT` outside 1 to 65535, a `TRUST_FORWARDED_FOR`, `ENABLE_JAPANESE` or `ENABLE_DECK_PLANNER` other than `true` or `false`, or a `LOG_FORMAT` other than `text` or `json`
 - a scan, cache or rate limit setting that isn't a positive whole number, or `SCAN_RANK_FROM` above `SCAN_RANK_TO`
 - a `FRONTEND_DIR` without an `index.html`
 - only one of `SITE_HOST` and `SITE_DIR`, a `SITE_HOST` that isn't a host name (no scheme, port or path), or a `SITE_DIR` without an `index.html`
@@ -404,7 +405,7 @@ All endpoints are under `/api/v1`.
 | Method | Path | Response |
 |---|---|---|
 | `GET` | `/api/v1/health` | `200 {"status":"ok"}` |
-| `GET` | `/api/v1/features` | `200 {"japanese":false,"web_analytics":null,"feedback":false}`: the features that are switched on, and the Web Analytics token if set |
+| `GET` | `/api/v1/features` | `200 {"japanese":false,"web_analytics":null,"feedback":false,"deck_planner":false}`: the features that are switched on, and the Web Analytics token if set |
 | `GET` | `/api/v1/recommendations` | Ranked clubs for a trainer or a pace, below |
 | `GET` | `/api/v1/clubs/{id}` | A loaded club's members, and where a trainer would sit among them; see [Club page](#club-page) |
 | `POST` | `/api/v1/feedback` | Sends a message to the team; see [Feedback](#feedback) |

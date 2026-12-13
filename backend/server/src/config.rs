@@ -109,7 +109,8 @@ pub struct Config {
     pub discord_sign_ins_per_hour: u32,
     /// Whether to identify visitors by `X-Forwarded-For`, from `TRUST_FORWARDED_FOR`.
     pub trust_forwarded_for: bool,
-    /// Features that are switched on, from `ENABLE_JAPANESE` and `WEB_ANALYTICS_TOKEN`.
+    /// Features that are switched on, from `ENABLE_JAPANESE`, `WEB_ANALYTICS_TOKEN` and
+    /// `ENABLE_DECK_PLANNER`.
     pub features: Features,
     /// Built frontend to serve, from `FRONTEND_DIR`. `None` serves only the API.
     pub frontend_dir: Option<PathBuf>,
@@ -404,6 +405,7 @@ impl Config {
             japanese: boolean("ENABLE_JAPANESE")?,
             web_analytics,
             feedback: false,
+            deck_planner: boolean("ENABLE_DECK_PLANNER")?,
         };
         let frontend_dir = match get("FRONTEND_DIR") {
             None => None,
