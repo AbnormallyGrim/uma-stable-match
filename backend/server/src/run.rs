@@ -20,6 +20,7 @@ use crate::cache::Cache;
 use crate::config::Config;
 use crate::data_service::{DataService, DataServiceError};
 use crate::deck_planner::DeckPlanner;
+use crate::deck_service::DeckService;
 use crate::details::{ClubDetails, DetailConfig, SharedPool};
 use crate::discord_clubs::club_lookup;
 use crate::feedback::{router as feedback_router, Feedback, FeedbackLimits};
@@ -333,6 +334,10 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
         }
         None => routes,
     };
+    let routes = match deck_service(config) {
+        Some(service) => routes.merge(service.router(state.clone())),
+        None => routes,
+    };
     let app = app_with_routes(
         state,
         config.frontend_dir.as_deref(),
@@ -409,6 +414,19 @@ fn deck_planner(config: &Config) -> Result<Option<DeckPlanner>, RunError> {
     )))
 }
 
+/// Where deck requests go, when the Deck Planner is on and `DECK_PLANNER_URL` is set.
+fn deck_service(config: &Config) -> Option<DeckService> {
+    if !config.features.deck_planner {
+        return None;
+    }
+    let Some(service) = &config.deck_service else {
+        tracing::warn!("DECK_PLANNER_URL and DECK_PLANNER_TOKEN aren't set: deck requests are off");
+        return None;
+    };
+    tracing::info!("passing deck requests on to DECK_PLANNER_URL");
+    Some(DeckService::new(service.clone()))
+}
+
 /// Serves `router` on the private address until the server stops.
 async fn serve_private(
     addr: SocketAddr,
@@ -479,5 +497,17 @@ mod tests {
         assert!(deck_planner(&no_data).unwrap().is_none());
         let on = config(&[("ENABLE_DECK_PLANNER", "true"), DATA[0], DATA[1]]);
         assert!(deck_planner(&on).unwrap().is_some());
+    }
+
+    #[test]
+    fn deck_requests_are_passed_on_only_when_the_deck_planner_is_on_with_a_url() {
+        const SERVICE: [(&str, &str); 2] = [
+            ("DECK_PLANNER_URL", "http://127.0.0.1:9"),
+            ("DECK_PLANNER_TOKEN", "made-up-token-made-up-token-0004"),
+        ];
+        assert!(deck_service(&config(&SERVICE)).is_none());
+        assert!(deck_service(&config(&[("ENABLE_DECK_PLANNER", "true")])).is_none());
+        let on = config(&[("ENABLE_DECK_PLANNER", "true"), SERVICE[0], SERVICE[1]]);
+        assert!(deck_service(&on).is_some());
     }
 }

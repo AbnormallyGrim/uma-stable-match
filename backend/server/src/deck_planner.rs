@@ -1,5 +1,5 @@
-//! The Deck Planner's published data: the card pool and tier list the Deck Planner service
-//! publishes (contract 1), kept in the data service and served as versioned JSON.
+//! The Deck Planner's published data: the card pool and tier list published here (contract 1),
+//! kept in the data service and served as versioned JSON.
 //! See the README's Deck Planner section.
 
 use std::fmt;
@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use crate::api_error::ApiError;
 use crate::data_service::DataService;
 
-/// Where the Deck Planner service publishes.
+/// Where the Deck Planner's data is published.
 pub const PUBLISH_PATH: &str = "/api/v1/deck-planner/publish";
 
 /// Largest publish body, in bytes.
@@ -33,7 +33,7 @@ const VERSION_MAX: usize = 64;
 const FOREVER: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
 const NO_CACHE: HeaderValue = HeaderValue::from_static("no-cache");
 
-/// Token the Deck Planner service sends with each publish. `Debug` output hides it.
+/// Token each publish carries. `Debug` output hides it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PublishToken(String);
 

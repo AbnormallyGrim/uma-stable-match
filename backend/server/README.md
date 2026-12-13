@@ -40,8 +40,10 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 | `TRUST_FORWARDED_FOR` | `false` | `true` to identify visitors by `X-Forwarded-For`. Only turn this on behind a reverse proxy that sets the header |
 | `ENABLE_JAPANESE` | `false` | `true` to offer the Japanese translation and its language button in the web app. Reported on `GET /api/v1/features` |
 | `ENABLE_DECK_PLANNER` | `false` | `true` to offer the Deck Planner, which is in development. Reported on `GET /api/v1/features`. Off, everything players could see of it is hidden |
-| `PRIVATE_ADDR` | none | IP address and port for calls from other services on the private network, never the app's port, such as `[::]:9465` on Fly.io: the Deck Planner service's [publish](#publishing). Set with `DECK_PLANNER_PUBLISH_TOKEN` |
-| `DECK_PLANNER_PUBLISH_TOKEN` | none | At least 32 characters, from `openssl rand -hex 32`, that the Deck Planner service sends to [publish](#publishing). Needs `PRIVATE_ADDR` and `DATA_SERVICE_URL`. Unset, publishing is off |
+| `PRIVATE_ADDR` | none | IP address and port for calls from other services on the private network, never the app's port, such as `[::]:9465` on Fly.io: the Deck Planner's [publish](#publishing). Set with `DECK_PLANNER_PUBLISH_TOKEN` |
+| `DECK_PLANNER_PUBLISH_TOKEN` | none | At least 32 characters, from `openssl rand -hex 32`, that a [publish](#publishing) needs. Needs `PRIVATE_ADDR` and `DATA_SERVICE_URL`. Unset, publishing is off |
+| `DECK_PLANNER_URL` | none | Base URL that [deck requests](#deck-requests) are sent to. Set with `DECK_PLANNER_TOKEN` |
+| `DECK_PLANNER_TOKEN` | none | At least 32 characters, from `openssl rand -hex 32`, sent with each deck request. Unset, deck requests are off |
 | `WEB_ANALYTICS_TOKEN` | none | A [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/) site token, letters and digits only. Set, the web app loads Cloudflare's beacon and the `Content-Security-Policy` allows it. Reported on `GET /api/v1/features`. Unset, analytics are off |
 | `FRONTEND_DIR` | none | Built frontend to serve, such as `frontend/dist`. Unset, the server serves only the API |
 | `SITE_HOST` | none | Host name to serve a static website on, such as `example.com`. Set it with `SITE_DIR`. See [Serving the website](#serving-the-website) |
@@ -414,6 +416,8 @@ All endpoints are under `/api/v1`.
 | `POST` | `/api/v1/feedback` | Sends a message to the team; see [Feedback](#feedback) |
 | `GET` | `/api/v1/clubs/{id}/compare` | The same with up to 5 trainers, each placed on their own; see [Comparing trainers](#comparing-trainers) |
 | `GET` | `/api/v1/deck-planner/current`, `/card-pool/{version}`, `/tier-list/{version}` | The Deck Planner's published data; see [Deck Planner](#deck-planner) |
+| `POST` | `/api/v1/deck` | A deck for a player's setup; see [Deck requests](#deck-requests) |
+| `GET` | `/api/v1/cms` | The CMs a deck can aim at; see [Deck requests](#deck-requests) |
 
 There's no public status endpoint. The page takes the data's age from each search's `updated_at`, and the full scan state is served privately at [`/status`](#status), next to the metrics.
 
@@ -651,7 +655,7 @@ The [human check](#human-check) and [rate limits](#rate-limits) apply as for rec
 
 ### Rate limits
 
-`/api/v1/recommendations`, `/api/v1/clubs/{id}`, `/api/v1/clubs/{id}/compare` and the [Discord routes](#discord-applications) are limited per visitor. Health and Discord's interactions and webhook events endpoints, which Discord signs, aren't limited.
+`/api/v1/recommendations`, `/api/v1/clubs/{id}`, `/api/v1/clubs/{id}/compare`, the [deck requests](#deck-requests) and the [Discord routes](#discord-applications) are limited per visitor. Health and Discord's interactions and webhook events endpoints, which Discord signs, aren't limited.
 
 - **All requests:** `RATE_LIMIT_PER_MINUTE` (30 by default).
 - **Trainer lookups:** `TRAINER_LOOKUPS_PER_MINUTE` (10 by default). This only counts `trainer_id` requests that need a call to uma.moe, and club pages that fetch a club's [previous month](#club-page). Cached trainers and `pace` requests don't use it, so a public instance can't be used to flood uma.moe.
@@ -674,7 +678,7 @@ IP addresses are kept in memory only while they're being limited, and they're ne
 
 With `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TOKEN_SIGNING_KEY` set, a visitor trades a [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) response for a short-lived token. Unset, the endpoint answers `404`, so local development and self-hosting need nothing.
 
-When it's on, `/api/v1/recommendations` and `/api/v1/clubs/{id}` need the token, in an `Authorization: Bearer <token>` header or the `usm_human` cookie, and answer `401` without a valid, unexpired one. Health, `/status` and the frontend's files stay open. A request is rate limited before its token is checked.
+When it's on, `/api/v1/recommendations`, `/api/v1/clubs/{id}` and the [deck requests](#deck-requests) need the token, in an `Authorization: Bearer <token>` header or the `usm_human` cookie, and answer `401` without a valid, unexpired one. Health, `/status` and the frontend's files stay open. A request is rate limited before its token is checked.
 
 `GET /api/v1/challenge` returns `{"site_key": "..."}` for the web app, or `404` when the check is off, which tells the app no token is needed.
 
@@ -696,7 +700,7 @@ A passed challenge also answers with `Set-Cookie: usm_human=<token>; Max-Age=600
 
 - **`Path=/api`**: the browser sends it to the API only, not with the frontend's files.
 - **`HttpOnly`**: the page's scripts can't read it.
-- **`SameSite=Strict`**: other sites can't send it. The API it opens only answers `GET`, so it needs no other cross-site protection.
+- **`SameSite=Strict`**: other sites can't send it, so it needs no other cross-site protection, including for `POST /api/v1/deck`.
 - **`Secure`**: sent over HTTPS only. Chrome and Firefox also send it to `http://localhost`, but no browser sends it to a plain-HTTP LAN address; there, the bearer token still works.
 
 A browser may send more than one `usm_human` cookie; any valid one is enough.
@@ -755,9 +759,9 @@ fly secrets set DISCORD_BUGS_WEBHOOK_URL=<webhook URL> DISCORD_IDEAS_WEBHOOK_URL
 
 ## Deck Planner
 
-The Deck Planner is a Support Card tier list and deck builder. A separate Deck Planner service works out the card pool and tier list and publishes them here; this server stores the latest of each in the [data service](#data-service) and serves it as JSON. It holds no scoring code.
+The Deck Planner is a Support Card tier list and deck builder. Its card pool and tier list are published here; this server stores the latest of each in the [data service](#data-service) and serves it as JSON. It holds no scoring code.
 
-Everything here needs `ENABLE_DECK_PLANNER=true` and `DATA_SERVICE_URL`. Without them, every path below answers `404`.
+Everything here needs `ENABLE_DECK_PLANNER=true`. The published data also needs `DATA_SERVICE_URL`, and [deck requests](#deck-requests) need `DECK_PLANNER_URL`. Without them, the paths answer `404`.
 
 **Where it's kept.** The data service keeps both parts (`PublishDeckPlanner` and `GetDeckPlanner` in `proto/serve.proto`), and this server serves them from memory. At startup it reads them from the data service, trying again every 30 seconds until it answers; until then every path below answers `503` with `"code": "not_loaded"`. These calls take up to 10 seconds and 32 MB each, and a failure doesn't make club reads back off.
 
@@ -771,7 +775,7 @@ An older version answers `404` with `"code": "not_current"`: read `current` agai
 
 ### Publishing
 
-The Deck Planner service publishes by sending both parts at once to `POST /api/v1/deck-planner/publish` with `Authorization: Bearer <DECK_PLANNER_PUBLISH_TOKEN>`. That path is served only on `PRIVATE_ADDR`, never on the app's port, where it answers `404`, so only other services on the private network can reach it, and they still need the token. Without `PRIVATE_ADDR`, nothing takes publishes.
+A publish sends both parts at once to `POST /api/v1/deck-planner/publish` with `Authorization: Bearer <DECK_PLANNER_PUBLISH_TOKEN>`. That path is served only on `PRIVATE_ADDR`, never on the app's port, where it answers `404`, so only the private network can reach it, and a publish still needs the token. Without `PRIVATE_ADDR`, nothing takes publishes.
 
 ```json
 {
@@ -781,18 +785,31 @@ The Deck Planner service publishes by sending both parts at once to `POST /api/v
 ```
 
 - Each part is a JSON object with a `version`: 1 to 64 letters, digits, `.`, `-` or `_`. The rest of each object is what the Deck Planner pages show, and is stored and served as it is, with its keys sorted. The parts have separate versions because the tier list can change while the card pool doesn't.
-- A part whose version and content match what's published is left alone; one with a new version replaces it. The data service writes both in one transaction, so a reader never sees one part without the other. Publishing may happen at any time, including during a sync. Sending the same publish again is safe, so the service can retry until it gets an answer.
+- A part whose version and content match what's published is left alone; one with a new version replaces it. The data service writes both in one transaction, so a reader never sees one part without the other. Publishing may happen at any time, including during a sync. Sending the same publish again is safe, so it can be retried until it gets an answer.
 - A version that's already published with different content is refused, and nothing is written, because browsers may already keep that version for good. A new content needs a new version.
 
-Answers `200 {"card_pool":"published"|"unchanged","tier_list":"published"|"unchanged"}`, `400` for a body that isn't both parts with valid versions, `401` without the right token, `409` with `"code": "version_reused"` as above, `413` past 16 MB, and `503` when the data service doesn't take it, which the Deck Planner service retries.
+Answers `200 {"card_pool":"published"|"unchanged","tier_list":"published"|"unchanged"}`, `400` for a body that isn't both parts with valid versions, `401` without the right token, `409` with `"code": "version_reused"` as above, `413` past 16 MB, and `503` when the data service doesn't take it; send it again later.
 
-**At Fly.io**, set `PRIVATE_ADDR = "[::]:9465"` and leave the port out of the app's services, so the internet can't reach it. The service, an app in the same organisation, posts to `http://<site app>.internal:9465/api/v1/deck-planner/publish`. Set the same token on both apps:
+**At Fly.io**, set `PRIVATE_ADDR = "[::]:9465"` and leave the port out of the app's services, so the internet can't reach it. Then set the token:
 
 ```bash
 fly secrets set DECK_PLANNER_PUBLISH_TOKEN=$(openssl rand -hex 32)
 ```
 
 Locally, use `PRIVATE_ADDR=127.0.0.1:9465`.
+
+### Deck requests
+
+The web app asks for a deck here. This server builds none itself: it sends each request to `DECK_PLANNER_URL` with `Authorization: Bearer <DECK_PLANNER_TOKEN>` and returns the answer. Both routes share the [request limit](#rate-limits) and need a [human check](#human-check) token, which are checked first.
+
+| Method | Path | Response |
+|---|---|---|
+| `POST` | `/api/v1/deck` | `200` with the deck, or `422 {"problems": [...]}` for a setup that can't be used. `Cache-Control: no-store` |
+| `GET` | `/api/v1/cms` | `200 {"cms": [...]}`, the CMs a deck can aim at. `Cache-Control: private, max-age=300` |
+
+- The deck request's body is the player's setup, a JSON object of up to 256 KB. Anything else answers `400` or `413` and goes no further. The setup holds the player's parents, so this server never logs or keeps it.
+- A deck gets 25 seconds and the CM list 10. Slower answers `504` with `"code": "deck_planner_timeout"`.
+- `503` with `"code": "deck_planner_not_ready"` means decks can't be built yet. Any other failure answers `502` with `"code": "deck_planner_unavailable"`, and its status is logged.
 
 ## Discord applications
 

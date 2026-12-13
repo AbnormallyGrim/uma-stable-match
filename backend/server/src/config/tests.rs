@@ -1163,3 +1163,46 @@ fn publishing_needs_a_data_service_a_private_address_and_a_long_token() {
         assert_eq!(Config::from_lookup(lookup(&all)).unwrap_err(), expected);
     }
 }
+
+const TEST_DECK_URL: (&str, &str) = ("DECK_PLANNER_URL", "http://127.0.0.1:8080");
+const TEST_DECK_TOKEN: (&str, &str) =
+    ("DECK_PLANNER_TOKEN", "test-deck-token-of-at-least-32-chars");
+
+#[test]
+fn reads_the_deck_service() {
+    let off = Config::from_lookup(lookup(&[("UMAMOE_API_KEY", "test-key")])).unwrap();
+    assert_eq!(off.deck_service, None);
+    let config = Config::from_lookup(lookup(&[
+        ("UMAMOE_API_KEY", "test-key"),
+        TEST_DECK_URL,
+        TEST_DECK_TOKEN,
+    ]))
+    .unwrap();
+    let service = config.deck_service.unwrap();
+    assert_eq!(service.url, DeckServiceUrl::parse(TEST_DECK_URL.1).unwrap());
+    assert!(!format!("{service:?}").contains(TEST_DECK_TOKEN.1));
+}
+
+#[test]
+fn the_deck_service_needs_a_url_and_a_long_token_together() {
+    let cases: [(Vec<(&str, &str)>, ConfigError); 4] = [
+        (vec![TEST_DECK_URL], ConfigError::IncompleteDeckService),
+        (vec![TEST_DECK_TOKEN], ConfigError::IncompleteDeckService),
+        (
+            vec![
+                ("DECK_PLANNER_URL", "decks.example.com"),
+                TEST_DECK_TOKEN,
+            ],
+            ConfigError::InvalidDeckServiceUrl("decks.example.com".into()),
+        ),
+        (
+            vec![TEST_DECK_URL, ("DECK_PLANNER_TOKEN", "too-short")],
+            ConfigError::InvalidDeckServiceToken,
+        ),
+    ];
+    for (settings, expected) in cases {
+        let mut all = vec![("UMAMOE_API_KEY", "test-key")];
+        all.extend(settings);
+        assert_eq!(Config::from_lookup(lookup(&all)).unwrap_err(), expected);
+    }
+}
