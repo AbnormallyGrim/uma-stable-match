@@ -1189,10 +1189,7 @@ fn the_deck_service_needs_a_url_and_a_long_token_together() {
         (vec![TEST_DECK_URL], ConfigError::IncompleteDeckService),
         (vec![TEST_DECK_TOKEN], ConfigError::IncompleteDeckService),
         (
-            vec![
-                ("DECK_PLANNER_URL", "decks.example.com"),
-                TEST_DECK_TOKEN,
-            ],
+            vec![("DECK_PLANNER_URL", "decks.example.com"), TEST_DECK_TOKEN],
             ConfigError::InvalidDeckServiceUrl("decks.example.com".into()),
         ),
         (
