@@ -19,6 +19,7 @@ use crate::applications::Applications;
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::data_service::{DataService, DataServiceError};
+use crate::deck_planner::DeckPlanner;
 use crate::details::{ClubDetails, DetailConfig, SharedPool};
 use crate::discord_clubs::club_lookup;
 use crate::feedback::{router as feedback_router, Feedback, FeedbackLimits};
@@ -65,6 +66,14 @@ pub enum RunError {
     /// Serving failed.
     #[error("server error: {0}")]
     Serve(#[source] io::Error),
+    /// The private address couldn't be bound.
+    #[error("could not listen on PRIVATE_ADDR {addr}: {source}")]
+    PrivateAddr {
+        /// `PRIVATE_ADDR`.
+        addr: SocketAddr,
+        /// The bind error.
+        source: io::Error,
+    },
     /// The data service client couldn't be made.
     #[error(transparent)]
     DataService(#[from] DataServiceError),
@@ -314,6 +323,16 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
         }
         None => discord_routes,
     };
+    let routes = match deck_planner(config)? {
+        Some(planner) => {
+            tokio::spawn(planner.clone().load_until_answered(DECK_PLANNER_LOAD_RETRY));
+            if let Some(addr) = config.private_addr {
+                serve_private(addr, planner.clone().publish_router(), &stop).await?;
+            }
+            routes.merge(planner.router())
+        }
+        None => routes,
+    };
     let app = app_with_routes(
         state,
         config.frontend_dir.as_deref(),
@@ -366,6 +385,52 @@ async fn shutdown_signal() {
     tracing::info!("shutting down");
 }
 
+/// How often the published data is read again until the data service first answers.
+const DECK_PLANNER_LOAD_RETRY: Duration = Duration::from_secs(30);
+
+/// The Deck Planner's published data, kept in the data service, when the Deck Planner is on and
+/// there is a data service.
+fn deck_planner(config: &Config) -> Result<Option<DeckPlanner>, RunError> {
+    if !config.features.deck_planner {
+        return Ok(None);
+    }
+    let Some(data) = &config.data_service else {
+        tracing::warn!("ENABLE_DECK_PLANNER is set without DATA_SERVICE_URL: nothing is published");
+        return Ok(None);
+    };
+    let token = config.deck_planner_publish_token.clone();
+    if token.is_none() {
+        tracing::warn!("PRIVATE_ADDR and DECK_PLANNER_PUBLISH_TOKEN aren't set: publishing is off");
+    }
+    tracing::info!("serving the Deck Planner's published data from the data service");
+    Ok(Some(DeckPlanner::new(
+        DataService::for_deck_planner(data)?,
+        token,
+    )))
+}
+
+/// Serves `router` on the private address until the server stops.
+async fn serve_private(
+    addr: SocketAddr,
+    router: axum::Router,
+    stop: &watch::Sender<bool>,
+) -> Result<(), RunError> {
+    let listener = TcpListener::bind(addr)
+        .await
+        .map_err(|source| RunError::PrivateAddr { addr, source })?;
+    tracing::info!("taking Deck Planner publishes on {addr}");
+    let mut stopped = stop.subscribe();
+    tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async move {
+                stopped.wait_for(|stop| *stop).await.ok();
+            })
+            .await
+            .ok();
+    });
+    Ok(())
+}
+
 /// `shared`, keeping the club data in the data service when `club_tables` is set
 /// (`TABLES=clubs`) and there is a data service.
 pub fn with_club_tables(
@@ -379,5 +444,40 @@ pub fn with_club_tables(
             shared.with_club_tables(data.clone())
         }
         _ => shared,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(settings: &[(&str, &str)]) -> Config {
+        let settings: Vec<(String, String)> = settings
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .chain([("UMAMOE_API_KEY".into(), "test-key".into())])
+            .collect();
+        Config::from_lookup(|name| {
+            settings
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        })
+        .unwrap()
+    }
+
+    const DATA: [(&str, &str); 2] = [
+        ("DATA_SERVICE_URL", "http://127.0.0.1:9"),
+        ("DATA_SERVICE_TOKEN", "made-up-token-made-up-token-0003"),
+    ];
+
+    #[tokio::test]
+    async fn the_deck_planner_is_served_only_when_it_is_on_with_a_data_service() {
+        let off = config(&DATA);
+        assert!(deck_planner(&off).unwrap().is_none());
+        let no_data = config(&[("ENABLE_DECK_PLANNER", "true")]);
+        assert!(deck_planner(&no_data).unwrap().is_none());
+        let on = config(&[("ENABLE_DECK_PLANNER", "true"), DATA[0], DATA[1]]);
+        assert!(deck_planner(&on).unwrap().is_some());
     }
 }

@@ -40,6 +40,8 @@ To run it in Docker instead, see [Installation](../../README.md#installation) in
 | `TRUST_FORWARDED_FOR` | `false` | `true` to identify visitors by `X-Forwarded-For`. Only turn this on behind a reverse proxy that sets the header |
 | `ENABLE_JAPANESE` | `false` | `true` to offer the Japanese translation and its language button in the web app. Reported on `GET /api/v1/features` |
 | `ENABLE_DECK_PLANNER` | `false` | `true` to offer the Deck Planner, which is in development. Reported on `GET /api/v1/features`. Off, everything players could see of it is hidden |
+| `PRIVATE_ADDR` | none | IP address and port for calls from other services on the private network, never the app's port, such as `[::]:9465` on Fly.io: the Deck Planner service's [publish](#publishing). Set with `DECK_PLANNER_PUBLISH_TOKEN` |
+| `DECK_PLANNER_PUBLISH_TOKEN` | none | At least 32 characters, from `openssl rand -hex 32`, that the Deck Planner service sends to [publish](#publishing). Needs `PRIVATE_ADDR` and `DATA_SERVICE_URL`. Unset, publishing is off |
 | `WEB_ANALYTICS_TOKEN` | none | A [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/) site token, letters and digits only. Set, the web app loads Cloudflare's beacon and the `Content-Security-Policy` allows it. Reported on `GET /api/v1/features`. Unset, analytics are off |
 | `FRONTEND_DIR` | none | Built frontend to serve, such as `frontend/dist`. Unset, the server serves only the API |
 | `SITE_HOST` | none | Host name to serve a static website on, such as `example.com`. Set it with `SITE_DIR`. See [Serving the website](#serving-the-website) |
@@ -78,13 +80,14 @@ Blank values count as unset. These stop the server at startup, with an error mes
 - a `REDIS_URL` without a `redis://` or `rediss://` scheme, a missing or short `REDIS_KEY_SECRET`, or a Redis that can't be reached within 5 seconds
 - only some of `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` and `TOKEN_SIGNING_KEY`, or a `TOKEN_SIGNING_KEY` under 32 characters
 - only some of `DISCORD_APP_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` and `DISCORD_CLIENT_SECRET`, a `DISCORD_APP_ID` that isn't a positive whole number, a `DISCORD_PUBLIC_KEY` that isn't a valid key, or Discord without `REDIS_URL`, `TOKEN_SIGNING_KEY` (at least 32 characters) or a valid `PUBLIC_URL`
+- a `DECK_PLANNER_PUBLISH_TOKEN` shorter than 32 characters or set without `DATA_SERVICE_URL`, a `PRIVATE_ADDR` that isn't an IP address and port or that can't be listened on, or only one of `PRIVATE_ADDR` and `DECK_PLANNER_PUBLISH_TOKEN`
 - a feedback webhook setting that isn't a Discord webhook URL, a `DISCORD_FEEDBACK_WEBHOOK_URL` set without the human check, or a `DISCORD_BUGS_WEBHOOK_URL` or `DISCORD_IDEAS_WEBHOOK_URL` set without `DISCORD_FEEDBACK_WEBHOOK_URL`
 - a `DISCORD_DEV_GUILD` that isn't a positive whole number, or one set without Discord or with a `PUBLIC_URL` that isn't local
 - a `METRICS_ADDR` that isn't an IP address and port, or that can't be listened on
 - a `METRICS_EXCLUDED_TRAINER_IDS` that isn't a comma-separated list of trainer IDs
 - an `OTEL_EXPORTER_OTLP_ENDPOINT` that isn't a valid URL
 
-The trainer IDs in `METRICS_EXCLUDED_TRAINER_IDS` are never logged or shown in errors either; `Debug` output and the startup log give only how many there are. The API key, `REDIS_URL` (which can hold a password), `REDIS_KEY_SECRET`, `DATA_SERVICE_TOKEN`, `TURNSTILE_SECRET_KEY`, `TOKEN_SIGNING_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET`, `DISCORD_FEEDBACK_WEBHOOK_URL`, `DISCORD_BUGS_WEBHOOK_URL`, `DISCORD_IDEAS_WEBHOOK_URL` and `OTEL_EXPORTER_OTLP_HEADERS` are never logged, never included in errors and are redacted in `Debug` output. `.env` is git-ignored; never commit it.
+The trainer IDs in `METRICS_EXCLUDED_TRAINER_IDS` are never logged or shown in errors either; `Debug` output and the startup log give only how many there are. The API key, `REDIS_URL` (which can hold a password), `REDIS_KEY_SECRET`, `DATA_SERVICE_TOKEN`, `DECK_PLANNER_PUBLISH_TOKEN`, `TURNSTILE_SECRET_KEY`, `TOKEN_SIGNING_KEY`, `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_SECRET`, `DISCORD_FEEDBACK_WEBHOOK_URL`, `DISCORD_BUGS_WEBHOOK_URL`, `DISCORD_IDEAS_WEBHOOK_URL` and `OTEL_EXPORTER_OTLP_HEADERS` are never logged, never included in errors and are redacted in `Debug` output. `.env` is git-ignored; never commit it.
 
 ## Data source
 
@@ -410,6 +413,7 @@ All endpoints are under `/api/v1`.
 | `GET` | `/api/v1/clubs/{id}` | A loaded club's members, and where a trainer would sit among them; see [Club page](#club-page) |
 | `POST` | `/api/v1/feedback` | Sends a message to the team; see [Feedback](#feedback) |
 | `GET` | `/api/v1/clubs/{id}/compare` | The same with up to 5 trainers, each placed on their own; see [Comparing trainers](#comparing-trainers) |
+| `GET` | `/api/v1/deck-planner/current`, `/card-pool/{version}`, `/tier-list/{version}` | The Deck Planner's published data; see [Deck Planner](#deck-planner) |
 
 There's no public status endpoint. The page takes the data's age from each search's `updated_at`, and the full scan state is served privately at [`/status`](#status), next to the metrics.
 
@@ -748,6 +752,47 @@ To send bugs and ideas to channels of their own, create a webhook in each and se
 ```bash
 fly secrets set DISCORD_BUGS_WEBHOOK_URL=<webhook URL> DISCORD_IDEAS_WEBHOOK_URL=<webhook URL>
 ```
+
+## Deck Planner
+
+The Deck Planner is a Support Card tier list and deck builder. A separate Deck Planner service works out the card pool and tier list and publishes them here; this server stores the latest of each in the [data service](#data-service) and serves it as JSON. It holds no scoring code.
+
+Everything here needs `ENABLE_DECK_PLANNER=true` and `DATA_SERVICE_URL`. Without them, every path below answers `404`.
+
+**Where it's kept.** The data service keeps both parts (`PublishDeckPlanner` and `GetDeckPlanner` in `proto/serve.proto`), and this server serves them from memory. At startup it reads them from the data service, trying again every 30 seconds until it answers; until then every path below answers `503` with `"code": "not_loaded"`. These calls take up to 10 seconds and 32 MB each, and a failure doesn't make club reads back off.
+
+| Method | Path | Response |
+|---|---|---|
+| `GET` | `/api/v1/deck-planner/current` | `200 {"card_pool":"<version>","tier_list":"<version>"}`, `null` for a part that hasn't been published. `Cache-Control: no-cache` |
+| `GET` | `/api/v1/deck-planner/card-pool/{version}` | `200` with the card pool, if `version` is the current one. `Cache-Control: public, max-age=31536000, immutable` |
+| `GET` | `/api/v1/deck-planner/tier-list/{version}` | The same for the tier list |
+
+An older version answers `404` with `"code": "not_current"`: read `current` again. Since a version's content never changes, browsers and the CDN can keep each part for good, and only `current` is fetched on each visit.
+
+### Publishing
+
+The Deck Planner service publishes by sending both parts at once to `POST /api/v1/deck-planner/publish` with `Authorization: Bearer <DECK_PLANNER_PUBLISH_TOKEN>`. That path is served only on `PRIVATE_ADDR`, never on the app's port, where it answers `404`, so only other services on the private network can reach it, and they still need the token. Without `PRIVATE_ADDR`, nothing takes publishes.
+
+```json
+{
+  "card_pool": { "version": "10009000", "...": "..." },
+  "tier_list": { "version": "10009000-2", "...": "..." }
+}
+```
+
+- Each part is a JSON object with a `version`: 1 to 64 letters, digits, `.`, `-` or `_`. The rest of each object is what the Deck Planner pages show, and is stored and served as it is, with its keys sorted. The parts have separate versions because the tier list can change while the card pool doesn't.
+- A part whose version and content match what's published is left alone; one with a new version replaces it. The data service writes both in one transaction, so a reader never sees one part without the other. Publishing may happen at any time, including during a sync. Sending the same publish again is safe, so the service can retry until it gets an answer.
+- A version that's already published with different content is refused, and nothing is written, because browsers may already keep that version for good. A new content needs a new version.
+
+Answers `200 {"card_pool":"published"|"unchanged","tier_list":"published"|"unchanged"}`, `400` for a body that isn't both parts with valid versions, `401` without the right token, `409` with `"code": "version_reused"` as above, `413` past 16 MB, and `503` when the data service doesn't take it, which the Deck Planner service retries.
+
+**At Fly.io**, set `PRIVATE_ADDR = "[::]:9465"` and leave the port out of the app's services, so the internet can't reach it. The service, an app in the same organisation, posts to `http://<site app>.internal:9465/api/v1/deck-planner/publish`. Set the same token on both apps:
+
+```bash
+fly secrets set DECK_PLANNER_PUBLISH_TOKEN=$(openssl rand -hex 32)
+```
+
+Locally, use `PRIVATE_ADDR=127.0.0.1:9465`.
 
 ## Discord applications
 

@@ -47,6 +47,18 @@ service Serve {
   rpc GetScanInProgress(ScanRequest) returns (ScanInProgressResponse);
   // The scan last published: the listed clubs, or why it failed. No outcome if there's none.
   rpc GetPublishedScan(ScanRequest) returns (PublishedScanResponse);
+
+  // The Deck Planner's published data: the card pool and tier list, each a JSON object with its
+  // own version.
+
+  // Stores both parts in one transaction. A part whose version and JSON match what's kept is left
+  // alone; one with a new version replaces it. ALREADY_EXISTS, storing nothing, if a part's
+  // version is kept with different JSON; the message starts with that part's name, `card_pool` or
+  // `tier_list`. INVALID_ARGUMENT for a missing part, a version that isn't
+  // 1 to 64 letters, digits, '.', '-' or '_', or JSON that isn't an object.
+  rpc PublishDeckPlanner(PublishDeckPlannerRequest) returns (PublishDeckPlannerResponse);
+  // The parts last published. A part that hasn't been published is left out.
+  rpc GetDeckPlanner(GetDeckPlannerRequest) returns (DeckPlannerResponse);
 }
 
 // A game month.
@@ -286,4 +298,29 @@ message ListedClub {
   optional int64 live_points = 19;
   optional int32 live_rank = 20;
   optional string last_live_update = 21;
+}
+
+// One published part of the Deck Planner's data.
+message DeckPlannerPart {
+  string version = 1;
+  // A JSON object.
+  string json = 2;
+}
+
+message PublishDeckPlannerRequest {
+  DeckPlannerPart card_pool = 1;
+  DeckPlannerPart tier_list = 2;
+}
+
+// Whether each part was replaced, or left alone because it matched.
+message PublishDeckPlannerResponse {
+  bool card_pool_changed = 1;
+  bool tier_list_changed = 2;
+}
+
+message GetDeckPlannerRequest {}
+
+message DeckPlannerResponse {
+  DeckPlannerPart card_pool = 1;
+  DeckPlannerPart tier_list = 2;
 }

@@ -38,6 +38,8 @@ struct Pretend {
     // Medians and priors by (call kind, month, ID), and paces by (trainer, month).
     numbers: Shared<(&'static str, String, u64), f64>,
     paces: Shared<(String, Option<(i32, u32)>), proto::Pace>,
+    // The Deck Planner's card pool and tier list.
+    deck_planner: Arc<std::sync::Mutex<[Option<proto::DeckPlannerPart>; 2]>>,
 }
 
 impl Pretend {
@@ -260,6 +262,51 @@ impl Serve for Pretend {
             )),
         }))
     }
+
+    async fn publish_deck_planner(
+        &self,
+        request: Request<proto::PublishDeckPlannerRequest>,
+    ) -> Result<Response<proto::PublishDeckPlannerResponse>, Status> {
+        if self.mode == Mode::Unavailable {
+            return Err(Status::unavailable("unavailable"));
+        }
+        let request = request.into_inner();
+        let mut kept = self.deck_planner.lock().unwrap();
+        let new = [request.card_pool, request.tier_list];
+        let names = ["card_pool", "tier_list"];
+        let mut changed = [false; 2];
+        for i in 0..2 {
+            match (&kept[i], &new[i]) {
+                (Some(old), Some(new)) if old.version == new.version && old.json != new.json => {
+                    return Err(Status::already_exists(format!(
+                        "{} version is kept with different JSON",
+                        names[i]
+                    )));
+                }
+                (Some(old), Some(new)) if old == new => {}
+                _ => changed[i] = true,
+            }
+        }
+        *kept = new;
+        Ok(Response::new(proto::PublishDeckPlannerResponse {
+            card_pool_changed: changed[0],
+            tier_list_changed: changed[1],
+        }))
+    }
+
+    async fn get_deck_planner(
+        &self,
+        _: Request<proto::GetDeckPlannerRequest>,
+    ) -> Result<Response<proto::DeckPlannerResponse>, Status> {
+        if self.mode == Mode::Unavailable {
+            return Err(Status::unavailable("unavailable"));
+        }
+        let [card_pool, tier_list] = self.deck_planner.lock().unwrap().clone();
+        Ok(Response::new(proto::DeckPlannerResponse {
+            card_pool,
+            tier_list,
+        }))
+    }
 }
 
 impl Pretend {
@@ -345,6 +392,7 @@ async fn pretend_writes(
         calls: calls.clone(),
         numbers: Arc::default(),
         paces: Arc::default(),
+        deck_planner: Arc::default(),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -725,4 +773,55 @@ async fn without_an_answer_scans_fall_back() {
     ));
     assert!(shared.published_scan(&config).await.is_none());
     assert!(shared.scan_in_progress(&config).await.is_none());
+}
+
+fn deck_part(version: &str, json: &str) -> Published {
+    Published {
+        version: version.to_owned(),
+        body: json.as_bytes().to_vec().into(),
+    }
+}
+
+#[tokio::test]
+async fn publishes_and_reads_the_deck_planner_parts() {
+    let (service, _, _) = pretend_writes(&[], Mode::Answer).await;
+    assert_eq!(
+        PublishedStore::latest(&service).await.unwrap(),
+        [None, None]
+    );
+    let parts = [deck_part("1", r#"{"a":1}"#), deck_part("1-1", r#"{"b":1}"#)];
+    let changed = service.publish(parts.clone()).await.unwrap();
+    assert_eq!(changed, [true, true]);
+    assert_eq!(
+        service.publish(parts.clone()).await.unwrap(),
+        [false, false]
+    );
+    assert_eq!(
+        PublishedStore::latest(&service).await.unwrap(),
+        parts.map(Some)
+    );
+}
+
+#[tokio::test]
+async fn a_reused_deck_planner_version_names_its_part() {
+    let (service, _, _) = pretend_writes(&[], Mode::Answer).await;
+    let parts = [deck_part("1", r#"{"a":1}"#), deck_part("1-1", r#"{"b":1}"#)];
+    service.publish(parts).await.unwrap();
+    let reused = [deck_part("2", r#"{"a":2}"#), deck_part("1-1", r#"{"b":2}"#)];
+    let error = service.publish(reused).await.unwrap_err();
+    assert!(matches!(error, StoreError::VersionReused(Part::TierList)));
+}
+
+#[tokio::test]
+async fn deck_planner_calls_report_an_unavailable_service() {
+    let (service, _, _) = pretend_writes(&[], Mode::Unavailable).await;
+    let parts = [deck_part("1", "{}"), deck_part("1", "{}")];
+    assert!(matches!(
+        service.publish(parts).await.unwrap_err(),
+        StoreError::Unavailable(_)
+    ));
+    assert!(matches!(
+        PublishedStore::latest(&service).await.unwrap_err(),
+        StoreError::Unavailable(_)
+    ));
 }
