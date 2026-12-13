@@ -12,6 +12,7 @@ use uma_stable_match_umamoe_client::{ApiKey, ClientConfig};
 
 use crate::data_service::{DataServiceConfig, DataServiceToken, DataServiceUrl};
 use crate::deck_planner::PublishToken;
+use crate::deck_service::{DeckServiceConfig, DeckServiceToken, DeckServiceUrl};
 use crate::features::Features;
 use crate::feedback::{FeedbackWebhooks, WebhookUrl};
 use crate::human::{HumanCheck, SigningKey, TurnstileSecret};
@@ -155,12 +156,15 @@ pub struct Config {
     /// the optional `DISCORD_BUGS_WEBHOOK_URL` and `DISCORD_IDEAS_WEBHOOK_URL`. Needs the human check. `None` turns the form off.
     pub feedback_webhooks: Option<FeedbackWebhooks>,
     /// Address for calls from other services on the private network, from `PRIVATE_ADDR`: the
-    /// Deck Planner service's publish. Set with `deck_planner_publish_token`.
+    /// Deck Planner's publish. Set with `deck_planner_publish_token`.
     pub private_addr: Option<SocketAddr>,
-    /// Token the Deck Planner service publishes with, from `DECK_PLANNER_PUBLISH_TOKEN`. Needs
+    /// Token a Deck Planner publish needs, from `DECK_PLANNER_PUBLISH_TOKEN`. Needs
     /// `PRIVATE_ADDR` and `DATA_SERVICE_URL`, which keeps what's published. `None` turns
     /// publishing off.
     pub deck_planner_publish_token: Option<PublishToken>,
+    /// Where deck requests are sent, from `DECK_PLANNER_URL` and
+    /// `DECK_PLANNER_TOKEN`. `None` turns deck requests off.
+    pub deck_service: Option<DeckServiceConfig>,
 }
 
 const FEEDBACK_WEBHOOK: &str = "DISCORD_FEEDBACK_WEBHOOK_URL";
@@ -285,6 +289,15 @@ pub enum ConfigError {
     /// `PRIVATE_ADDR` isn't an IP address with a port from 1 to 65535.
     #[error("PRIVATE_ADDR must be an IP address and port, such as [::]:9465, got {0:?}")]
     InvalidPrivateAddr(String),
+    /// `DECK_PLANNER_URL` isn't an `http://` or `https://` URL.
+    #[error("DECK_PLANNER_URL must be an http:// or https:// URL, got {0:?}")]
+    InvalidDeckServiceUrl(String),
+    /// `DECK_PLANNER_TOKEN` is shorter than 32 characters. The value isn't shown.
+    #[error("DECK_PLANNER_TOKEN must be at least 32 characters")]
+    InvalidDeckServiceToken,
+    /// `DECK_PLANNER_URL` and `DECK_PLANNER_TOKEN` aren't set together.
+    #[error("DECK_PLANNER_URL and DECK_PLANNER_TOKEN must be set together")]
+    IncompleteDeckService,
     /// A true-or-false setting is something else.
     #[error("{name} must be true or false, got {value:?}")]
     InvalidBool {
@@ -637,6 +650,15 @@ impl Config {
         if private_addr.is_some() != deck_planner_publish_token.is_some() {
             return Err(ConfigError::IncompletePublish);
         }
+        let deck_service = match (get("DECK_PLANNER_URL"), get("DECK_PLANNER_TOKEN")) {
+            (None, None) => None,
+            (Some(url), Some(token)) => Some(DeckServiceConfig {
+                url: DeckServiceUrl::parse(&url).ok_or(ConfigError::InvalidDeckServiceUrl(url))?,
+                token: DeckServiceToken::parse(&token)
+                    .ok_or(ConfigError::InvalidDeckServiceToken)?,
+            }),
+            _ => return Err(ConfigError::IncompleteDeckService),
+        };
         if scan.rank_from > scan.rank_to {
             return Err(ConfigError::InvalidRankWindow {
                 from: scan.rank_from,
@@ -680,6 +702,7 @@ impl Config {
             feedback_webhooks,
             private_addr,
             deck_planner_publish_token,
+            deck_service,
         })
     }
 }
