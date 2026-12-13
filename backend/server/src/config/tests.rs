@@ -1102,3 +1102,64 @@ fn rejects_a_bad_or_lone_per_category_feedback_webhook() {
         ConfigError::FeedbackOverrideWithoutWebhook("DISCORD_BUGS_WEBHOOK_URL")
     );
 }
+
+const TEST_PUBLISH_TOKEN: &str = "test-publish-token-of-at-least-32-chars";
+const TEST_DATA_URL: (&str, &str) = ("DATA_SERVICE_URL", "http://127.0.0.1:50051");
+const TEST_DATA_TOKEN: (&str, &str) = ("DATA_SERVICE_TOKEN", "made-up-token-made-up-token-0003");
+
+#[test]
+fn reads_publishing() {
+    let off = Config::from_lookup(lookup(&[("UMAMOE_API_KEY", "test-key")])).unwrap();
+    assert_eq!(off.private_addr, None);
+    assert_eq!(off.deck_planner_publish_token, None);
+    let config = Config::from_lookup(lookup(&[
+        ("UMAMOE_API_KEY", "test-key"),
+        TEST_DATA_URL,
+        TEST_DATA_TOKEN,
+        ("PRIVATE_ADDR", "[::]:9465"),
+        ("DECK_PLANNER_PUBLISH_TOKEN", TEST_PUBLISH_TOKEN),
+    ]))
+    .unwrap();
+    assert_eq!(config.private_addr, Some("[::]:9465".parse().unwrap()));
+    assert!(config.deck_planner_publish_token.is_some());
+}
+
+#[test]
+fn publishing_needs_a_data_service_a_private_address_and_a_long_token() {
+    let token = ("DECK_PLANNER_PUBLISH_TOKEN", TEST_PUBLISH_TOKEN);
+    let addr = ("PRIVATE_ADDR", "[::]:9465");
+    let cases: [(Vec<(&str, &str)>, ConfigError); 5] = [
+        (vec![addr, token], ConfigError::PublishNeedsDataService),
+        (
+            vec![TEST_DATA_URL, TEST_DATA_TOKEN, token],
+            ConfigError::IncompletePublish,
+        ),
+        (
+            vec![TEST_DATA_URL, TEST_DATA_TOKEN, addr],
+            ConfigError::IncompletePublish,
+        ),
+        (
+            vec![
+                TEST_DATA_URL,
+                TEST_DATA_TOKEN,
+                ("PRIVATE_ADDR", "nowhere"),
+                token,
+            ],
+            ConfigError::InvalidPrivateAddr("nowhere".into()),
+        ),
+        (
+            vec![
+                TEST_DATA_URL,
+                TEST_DATA_TOKEN,
+                addr,
+                ("DECK_PLANNER_PUBLISH_TOKEN", "too-short"),
+            ],
+            ConfigError::InvalidPublishToken,
+        ),
+    ];
+    for (settings, expected) in cases {
+        let mut all = vec![("UMAMOE_API_KEY", "test-key")];
+        all.extend(settings);
+        assert_eq!(Config::from_lookup(lookup(&all)).unwrap_err(), expected);
+    }
+}

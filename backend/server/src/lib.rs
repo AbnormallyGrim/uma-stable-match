@@ -9,6 +9,7 @@ mod calibration;
 mod club;
 mod config;
 mod data_service;
+mod deck_planner;
 mod details;
 mod discord_clubs;
 mod features;
@@ -47,6 +48,7 @@ pub use config::{
 pub use data_service::{
     DataService, DataServiceConfig, DataServiceError, DataServiceToken, DataServiceUrl,
 };
+pub use deck_planner::{DeckPlanner, PublishToken, PUBLISH_MAX_BYTES, PUBLISH_PATH};
 pub use details::{club_weight, ClubDetails, DetailConfig, SharedPool, StoredClub};
 pub use discord_clubs::club_lookup;
 pub use features::Features;

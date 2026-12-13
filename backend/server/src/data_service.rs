@@ -14,6 +14,7 @@ use tonic::{Request, Status};
 use uma_stable_match_scoring::{Club, JoinStyle, MemberSnapshot};
 use uma_stable_match_umamoe_client::Circle;
 
+use crate::deck_planner::{Part, Published, PublishedStore, StoreError};
 use crate::details::StoredClub;
 use crate::pool::Period;
 use crate::shared::{PublishedScan, ScanInProgress};
@@ -31,6 +32,9 @@ const MIN_TOKEN_LEN: usize = 32;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const OP_TIMEOUT: Duration = Duration::from_millis(500);
 const SCAN_TIMEOUT: Duration = Duration::from_secs(5);
+// The Deck Planner's published data is up to 16 MB of JSON.
+const DECK_PLANNER_TIMEOUT: Duration = Duration::from_secs(10);
+const DECK_PLANNER_MAX_BYTES: usize = 32 * 1024 * 1024;
 // After a failure, calls go straight to Redis for this long.
 const BACKOFF: Duration = Duration::from_secs(30);
 /// The data service's name for the search total.
@@ -133,6 +137,17 @@ impl DataService {
     /// A client for the published scans, which are larger than a club and get 5 seconds.
     pub fn for_scans(config: &DataServiceConfig) -> Result<Self, DataServiceError> {
         Self::with_timeout(config, SCAN_TIMEOUT)
+    }
+
+    /// A client for the Deck Planner's published data, which takes up to 10 seconds and 32 MB a
+    /// call.
+    pub fn for_deck_planner(config: &DataServiceConfig) -> Result<Self, DataServiceError> {
+        let mut service = Self::with_timeout(config, DECK_PLANNER_TIMEOUT)?;
+        service.client = service
+            .client
+            .max_decoding_message_size(DECK_PLANNER_MAX_BYTES)
+            .max_encoding_message_size(DECK_PLANNER_MAX_BYTES);
+        Ok(service)
     }
 
     pub(crate) fn with_timeout(
@@ -649,6 +664,94 @@ fn stored_club(details: proto::ClubDetails) -> Option<StoredClub> {
         last_updated: details.last_updated,
         due_ms: details.due_ms,
     })
+}
+
+// The Deck Planner's calls don't back off or count as club reads: a failure is answered as
+// unavailable, and the caller retries.
+impl PublishedStore for DataService {
+    fn publish(
+        &self,
+        parts: [Published; 2],
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<[bool; 2], StoreError>> + Send + '_>,
+    > {
+        Box::pin(async move {
+            let [card_pool, tier_list] = parts.map(deck_planner_part);
+            let request = proto::PublishDeckPlannerRequest {
+                card_pool: Some(card_pool),
+                tier_list: Some(tier_list),
+            };
+            let mut client = self.client.clone();
+            match tokio::time::timeout(self.timeout, client.publish_deck_planner(request)).await {
+                Ok(Ok(response)) => {
+                    count_write("publish_deck_planner", "ok");
+                    let response = response.into_inner();
+                    Ok([response.card_pool_changed, response.tier_list_changed])
+                }
+                Ok(Err(status)) if status.code() == tonic::Code::AlreadyExists => {
+                    count_write("publish_deck_planner", "version_reused");
+                    let part = if status.message().starts_with("tier_list") {
+                        Part::TierList
+                    } else {
+                        Part::CardPool
+                    };
+                    Err(StoreError::VersionReused(part))
+                }
+                Ok(Err(status)) => {
+                    count_write("publish_deck_planner", "error");
+                    Err(StoreError::Unavailable(format!("{:?}", status.code())))
+                }
+                Err(_) => {
+                    count_write("publish_deck_planner", "error");
+                    Err(StoreError::Unavailable("timed out".into()))
+                }
+            }
+        })
+    }
+
+    fn latest(
+        &self,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<[Option<Published>; 2], StoreError>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async move {
+            let mut client = self.client.clone();
+            let request = proto::GetDeckPlannerRequest {};
+            match tokio::time::timeout(self.timeout, client.get_deck_planner(request)).await {
+                Ok(Ok(response)) => {
+                    let response = response.into_inner();
+                    Ok([response.card_pool, response.tier_list].map(|part| part.map(published)))
+                }
+                Ok(Err(status)) => {
+                    let reason = format!("{:?}", status.code());
+                    count_read("get_deck_planner", &reason);
+                    Err(StoreError::Unavailable(reason))
+                }
+                Err(_) => {
+                    count_read("get_deck_planner", "timed out");
+                    Err(StoreError::Unavailable("timed out".into()))
+                }
+            }
+        })
+    }
+}
+
+fn deck_planner_part(part: Published) -> proto::DeckPlannerPart {
+    proto::DeckPlannerPart {
+        version: part.version,
+        json: String::from_utf8_lossy(&part.body).into_owned(),
+    }
+}
+
+fn published(part: proto::DeckPlannerPart) -> Published {
+    Published {
+        version: part.version,
+        body: part.json.into_bytes().into(),
+    }
 }
 
 #[cfg(test)]
