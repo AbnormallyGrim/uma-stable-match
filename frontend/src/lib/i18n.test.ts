@@ -92,6 +92,12 @@ const SAMPLE = {
   outfits: 1,
   rarity: 'SSR',
   state: 'LB2',
+  version: 1,
+  gain: '+12',
+  effects: 'Friendship Bonus +5',
+  from: 'LB1',
+  to: 'LB2',
+  type: 'Speed',
 } as never;
 
 function text(message: unknown): string {

@@ -187,3 +187,11 @@ export const DECK_COLLECTION_PATH = '/deck-planner/collection';
 export function isDeckCollectionRoute(pathname: string): boolean {
   return pathname === DECK_COLLECTION_PATH || pathname === `${DECK_COLLECTION_PATH}/`;
 }
+
+/** The address of the Deck Planner's support card tier list. */
+export const DECK_TIERS_PATH = '/deck-planner/tiers';
+
+/** Whether `pathname` is the Deck Planner's tier list. */
+export function isDeckTiersRoute(pathname: string): boolean {
+  return pathname === DECK_TIERS_PATH || pathname === `${DECK_TIERS_PATH}/`;
+}

@@ -43,6 +43,14 @@
   --gold: light-dark(#946100, #ffd700);
   --silver: light-dark(#53616b, #c0c0c0);
   --bronze: light-dark(#9b521b, #cd7f32);
+  /* Deck Planner tiers, best to worst, with dark text for contrast on every one. */
+  --tier-ss: #ff1744;
+  --tier-s: #ff6b35;
+  --tier-a: #f7931e;
+  --tier-b: #ffcd3c;
+  --tier-c: #7cb342;
+  --tier-d: #26a69a;
+  --on-tier: #1c1400;
   --radius-sm: 6px;
   --radius: 12px;
   --font: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
