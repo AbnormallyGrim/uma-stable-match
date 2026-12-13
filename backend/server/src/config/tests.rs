@@ -830,6 +830,30 @@ fn reads_the_japanese_flag() {
 }
 
 #[test]
+fn reads_the_deck_planner_flag() {
+    let off = Config::from_lookup(lookup(&[("UMAMOE_API_KEY", "test-key")])).unwrap();
+    assert!(!off.features.deck_planner);
+    let config = Config::from_lookup(lookup(&[
+        ("UMAMOE_API_KEY", "test-key"),
+        ("ENABLE_DECK_PLANNER", "true"),
+    ]))
+    .unwrap();
+    assert!(config.features.deck_planner);
+    let error = Config::from_lookup(lookup(&[
+        ("UMAMOE_API_KEY", "test-key"),
+        ("ENABLE_DECK_PLANNER", "yes"),
+    ]))
+    .unwrap_err();
+    assert_eq!(
+        error,
+        ConfigError::InvalidBool {
+            name: "ENABLE_DECK_PLANNER",
+            value: "yes".into()
+        }
+    );
+}
+
+#[test]
 fn reads_the_web_analytics_token() {
     let config = Config::from_lookup(lookup(&[
         ("UMAMOE_API_KEY", "test-key"),

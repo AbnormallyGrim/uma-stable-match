@@ -608,6 +608,10 @@ try {
 
 Analytics are off unless the server's `WEB_ANALYTICS_TOKEN` is set. Both the search and the club page read the token from `GET /api/v1/features` at startup, through `applyFeatures()` in `src/lib/features.ts`, and add Cloudflare's Web Analytics beacon (`src/lib/analytics.ts`), which counts page views without cookies. If the request fails, the beacon isn't loaded.
 
+## Deck Planner
+
+The Deck Planner is in development and hidden behind the server's `ENABLE_DECK_PLANNER` setting, off by default. `applyFeatures()` reads it from `GET /api/v1/features` into `deckPlanner.enabled` (`src/lib/deck-planner.svelte.ts`). Everything players could see of the Deck Planner (links, pages, buttons) shows only when it's `true`, so it can be merged piece by piece and switched on when it's ready.
+
 ## Language
 
 The Japanese translation is behind the server's `ENABLE_JAPANESE` setting, off by default. At startup both the search and the club page ask `GET /api/v1/features`, through the same `applyFeatures()`; if the answer is missing or fails, they stay in English. With it on, a translate button appears in the top bar and the saved choice (`en` or `ja`) is shown, and a visitor with no saved choice gets English. The choice is saved in a `uma-stable-match-language` cookie on `umastable.com`, so it carries over to the website and back, and in local storage under `uma-stable-match:language`. The cookie wins when both are set; local storage covers choices made before the cookie existed, and hosts such as `localhost`, where the cookie stays on that host.

@@ -14,6 +14,8 @@ pub struct Features {
     pub web_analytics: Option<String>,
     /// Whether the feedback form is offered.
     pub feedback: bool,
+    /// Whether the Deck Planner is offered. Off until it's ready for players.
+    pub deck_planner: bool,
 }
 
 pub(crate) fn router(features: Features) -> Router {
@@ -27,5 +29,6 @@ async fn show(State(features): State<Features>) -> Json<Value> {
         "japanese": features.japanese,
         "web_analytics": features.web_analytics,
         "feedback": features.feedback,
+        "deck_planner": features.deck_planner,
     }))
 }

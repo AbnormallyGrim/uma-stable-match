@@ -47,7 +47,7 @@ async fn everything_is_off_by_default() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({ "japanese": false, "web_analytics": null, "feedback": false })
+        json!({ "japanese": false, "web_analytics": null, "feedback": false, "deck_planner": false })
     );
 }
 
@@ -61,7 +61,7 @@ async fn reports_the_japanese_flag_when_on() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({ "japanese": true, "web_analytics": null, "feedback": false })
+        json!({ "japanese": true, "web_analytics": null, "feedback": false, "deck_planner": false })
     );
 }
 
@@ -83,4 +83,14 @@ async fn reports_the_feedback_form_when_on() {
     };
     let (_, body) = features(app_with_features(state(), None, features_on)).await;
     assert_eq!(body["feedback"], true);
+}
+
+#[tokio::test]
+async fn reports_the_deck_planner_when_on() {
+    let features_on = Features {
+        deck_planner: true,
+        ..Features::default()
+    };
+    let (_, body) = features(app_with_features(state(), None, features_on)).await;
+    assert_eq!(body["deck_planner"], true);
 }

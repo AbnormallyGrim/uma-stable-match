@@ -204,6 +204,7 @@ Set these in `.env`. Only `UMAMOE_API_KEY` is required; [`.env.example`](.env.ex
 | `TRUST_FORWARDED_FOR` | `false` | Set to `true` behind a reverse proxy, so visitors are told apart by their own address |
 | `LOG_FORMAT` | `text` | `json` writes logs as one JSON object per line, for a log search service. See the [server README](backend/server/README.md#logs) |
 | `ENABLE_JAPANESE` | `false` | Set to `true` to offer the Japanese translation and its language button in the web app |
+| `ENABLE_DECK_PLANNER` | `false` | Set to `true` to offer the Deck Planner in the web app. It's in development, so leave it off in production until it's ready |
 | `WEB_ANALYTICS_TOKEN` | none | A Cloudflare Web Analytics site token. Set, the web app reports page views to Cloudflare. Unset, analytics are off |
 | `FRONTEND_DIR` | *(none)* | Folder with the built web page. Leave it unset to run only the API. Ignored by the Docker setup, which serves the page built into the image |
 | `REDIS_URL` | *(none)* | A `redis://` or `rediss://` URL of the Redis that holds club data. Unset, there are no clubs to serve. The server won't start if it can't reach it |

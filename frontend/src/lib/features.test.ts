@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BEACON_SRC } from './analytics';
 import { applyFeatures } from './features';
+import { deckPlanner } from './deck-planner.svelte';
 import { feedbackForm } from './feedback.svelte';
 import { language } from './language.svelte';
 
@@ -16,6 +17,7 @@ afterEach(() => {
   sessionStorage.clear();
   language.japaneseEnabled = false;
   feedbackForm.enabled = false;
+  deckPlanner.enabled = false;
   beacon()?.remove();
 });
 
@@ -92,5 +94,28 @@ describe('applyFeatures', () => {
     await applyFeatures({ fetch });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(feedbackForm.enabled).toBe(true);
+  });
+
+  it('offers the Deck Planner only when the server has it on', async () => {
+    const off = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(json({ japanese: false })));
+    await applyFeatures({ fetch: off });
+    expect(deckPlanner.enabled).toBe(false);
+    sessionStorage.clear();
+    const on = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(json({ deck_planner: true })));
+    await applyFeatures({ fetch: on });
+    expect(deckPlanner.enabled).toBe(true);
+  });
+
+  it('asks again when the saved answer predates the Deck Planner flag', async () => {
+    sessionStorage.setItem(
+      'uma-stable-match:features',
+      '{"japanese":false,"webAnalytics":null,"feedback":false}',
+    );
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(json({ deck_planner: true })),
+    );
+    await applyFeatures({ fetch });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(deckPlanner.enabled).toBe(true);
   });
 });

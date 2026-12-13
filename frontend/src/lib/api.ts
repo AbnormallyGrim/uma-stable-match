@@ -147,6 +147,8 @@ export interface Features {
   webAnalytics: string | null;
   /** Whether the feedback form is offered. */
   feedback: boolean;
+  /** Whether the Deck Planner is offered. */
+  deckPlanner: boolean;
 }
 
 /** Look up a trainer's pace, or give it directly in fans per day. */
@@ -322,7 +324,12 @@ export async function fetchFeatures(options: RequestOptions = {}): Promise<Featu
   const japanese = fields.japanese === true;
   const token = fields.web_analytics;
   const webAnalytics = typeof token === 'string' && token !== '' ? token : null;
-  return { japanese, webAnalytics, feedback: fields.feedback === true };
+  return {
+    japanese,
+    webAnalytics,
+    feedback: fields.feedback === true,
+    deckPlanner: fields.deck_planner === true,
+  };
 }
 
 async function getJson<T>(path: string, options: RequestOptions, token: string | null): Promise<T> {
