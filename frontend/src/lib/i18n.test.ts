@@ -52,6 +52,9 @@ describe('the English catalog', () => {
 // Values for every message that takes them.
 const SAMPLE = {
   n: 2,
+  lb: 'LB2',
+  stat: 'Speed',
+  level: 35,
   total: 3,
   shown: 1,
   place: 4,

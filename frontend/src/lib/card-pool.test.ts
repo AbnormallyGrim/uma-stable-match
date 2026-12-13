@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { fetchCardPool, parseCardPool } from './card-pool';
+import { cardDisplayName, fetchCardPool, parseCardPool } from './card-pool';
 import { cardPool, rawCardPool } from './deck-test-data';
 
 const json = (body: unknown, status = 200) =>
@@ -19,7 +19,7 @@ describe('parseCardPool', () => {
     const pool = parseCardPool({
       ...rawCardPool,
       cards: [
-        { ...rawCardPool.cards[0], art: { tile: 'http://plain.example/a.webp', full: null } },
+        { ...rawCardPool.cards[0], art: { tile: 'http://plain.example/a.webp', card: null } },
         { ...rawCardPool.cards[1], type: 'mystery' },
         { ...rawCardPool.cards[1], id: 20002, max_level: [1, 2] },
       ],
@@ -28,6 +28,23 @@ describe('parseCardPool', () => {
     expect(pool.cards.map((c) => c.id)).toEqual([30001]);
     expect(pool.cards[0]!.art.tile).toBeNull();
     expect(pool.outfits).toEqual([]);
+  });
+
+  it('takes http image URLs only from this machine', () => {
+    const tile = (url: string) =>
+      parseCardPool({
+        ...rawCardPool,
+        cards: [{ ...rawCardPool.cards[0], art: { tile: url, card: null } }],
+      }).cards[0]!.art.tile;
+    expect(tile('http://127.0.0.1:8080/art/a.webp')).toBe('http://127.0.0.1:8080/art/a.webp');
+    expect(tile('http://localhost/art/a.webp')).toBe('http://localhost/art/a.webp');
+    expect(tile('http://localhost.example/a.webp')).toBeNull();
+  });
+
+  it('reads the UI icons, with null for any missing', () => {
+    const pool = parseCardPool({ ...rawCardPool, ui: { rarity: { SSR: 'nope' } } });
+    expect(pool.icons.rarity).toEqual({ R: null, SR: null, SSR: null });
+    expect(parseCardPool({ ...rawCardPool, ui: undefined }).icons.cardType.wit).toBeNull();
   });
 
   it('refuses a body that is not a card pool', () => {
@@ -70,5 +87,17 @@ describe('fetchCardPool', () => {
     });
     expect(await fetchCardPool({ fetch: fetch as typeof globalThis.fetch })).toEqual(cardPool);
     expect(currents).toBe(2);
+  });
+});
+
+describe('cardDisplayName', () => {
+  it('puts the character first and the title in brackets after it', () => {
+    expect(cardDisplayName(cardPool.cards[0]!)).toBe('Example Star [Made Up Title]');
+  });
+
+  it('falls back to the published name without a title', () => {
+    expect(cardDisplayName({ ...cardPool.cards[0]!, title: '' })).toBe(
+      '[Made Up Title] Example Star',
+    );
   });
 });

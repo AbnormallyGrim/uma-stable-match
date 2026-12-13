@@ -148,20 +148,55 @@ export function checkCollection(
 }
 
 /**
- * The collection after one tap on `card`: not owned, then LB0 up to MLB, then not owned again. A
- * card entered by hand gets the highest level for its limit break.
+ * The collection with `card` at limit break `limitBreak` (clamped to LB0 to MLB), or not owned
+ * for `null`. A card entered by hand gets the highest level for its limit break.
  */
-export function cycleCard(collection: Collection, card: PoolCard): Collection {
+export function setCardLimitBreak(
+  collection: Collection,
+  card: PoolCard,
+  limitBreak: number | null,
+): Collection {
   const owned = collection.cards.find((c) => c.id === card.id);
   const others = collection.cards.filter((c) => c.id !== card.id);
-  const next = owned ? owned.limit_break + 1 : 0;
-  if (next > MAX_LIMIT_BREAK) {
+  if (limitBreak === null) {
     return { ...collection, cards: others };
   }
-  const updated = { id: card.id, limit_break: next, level: card.maxLevel[next]! };
+  const lb = Math.min(Math.max(Math.trunc(limitBreak), 0), MAX_LIMIT_BREAK);
+  const updated = { id: card.id, limit_break: lb, level: card.maxLevel[lb]! };
   return {
     ...collection,
     cards: owned ? replace(collection.cards, updated) : [...others, updated],
+  };
+}
+
+/** The collection after one Quick select tap on `card`: not owned, LB0 up to MLB, then not owned. */
+export function cycleCard(collection: Collection, card: PoolCard): Collection {
+  const lb = collection.cards.find((c) => c.id === card.id)?.limit_break;
+  const next = lb === undefined ? 0 : lb >= MAX_LIMIT_BREAK ? null : lb + 1;
+  return setCardLimitBreak(collection, card, next);
+}
+
+/**
+ * The collection with `outfit` at `stars` (clamped to its default stars to 5), or not owned for
+ * `null`.
+ */
+export function setOutfitStars(
+  collection: Collection,
+  outfit: PoolOutfit,
+  stars: number | null,
+): Collection {
+  const owned = collection.outfits.find((o) => o.id === outfit.id);
+  const others = collection.outfits.filter((o) => o.id !== outfit.id);
+  if (stars === null) {
+    return { ...collection, outfits: others };
+  }
+  const updated = {
+    id: outfit.id,
+    stars: Math.min(Math.max(Math.trunc(stars), outfit.defaultStars), MAX_STARS),
+  };
+  return {
+    ...collection,
+    outfits: owned ? replace(collection.outfits, updated) : [...others, updated],
   };
 }
 

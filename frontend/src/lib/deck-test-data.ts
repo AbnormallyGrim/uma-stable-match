@@ -1,12 +1,36 @@
 // A made-up Deck Planner card pool for tests: names and IDs are invented.
 
-import type { CardPool } from './card-pool';
+import type { Aptitude, CardPool, Grade } from './card-pool';
+
+const APTITUDES: Record<Aptitude, Grade> = {
+  turf: 'A',
+  dirt: 'G',
+  short: 'F',
+  mile: 'C',
+  medium: 'A',
+  long: 'B',
+  front: 'G',
+  pace: 'A',
+  late: 'B',
+  end: 'C',
+};
 
 /** The card pool as the server sends it. */
 export const rawCardPool = {
   version: '1-aaaaaaaaaaaa',
   game_version: 1,
-  effect_types: {},
+  ui: {
+    rarity: {
+      R: null,
+      SR: 'https://art.example/ui/sr.webp',
+      SSR: 'https://art.example/ui/ssr.webp',
+    },
+    card_type: { speed: 'https://art.example/ui/speed.webp', wit: null },
+  },
+  effect_types: {
+    '1': { key: 'friendship_bonus', name: 'Friendship Bonus', description: 'Made-up text.' },
+    '8': { key: 'training_bonus', name: 'Training Bonus', description: 'More made-up text.' },
+  },
   cards: [
     {
       id: 30001,
@@ -18,9 +42,24 @@ export const rawCardPool = {
       rarity: 'SSR',
       release: 1,
       max_level: [30, 35, 40, 45, 50],
-      effects: [],
-      unique: null,
-      art: { tile: 'https://art.example/tile/30001.webp', full: null },
+      effects: [
+        { type: 1, by_limit_break: [20, 22, 25, 25, 30] },
+        { type: 8, by_limit_break: [0, 0, 0, 5, 5] },
+        { type: 9, by_limit_break: [1, 1, 1, 1, 1, 1] },
+      ],
+      unique: {
+        level: 30,
+        unlocks_at_limit_break: 0,
+        summary: 'Friendship Bonus and Training Bonus',
+        effects: [
+          { type: 1, value: 10 },
+          { type: 8, value: 5 },
+        ],
+      },
+      art: {
+        tile: 'https://art.example/tile/30001.webp',
+        card: 'https://art.example/card/30001.webp',
+      },
     },
     {
       id: 20001,
@@ -34,7 +73,7 @@ export const rawCardPool = {
       max_level: [25, 30, 35, 40, 45],
       effects: [],
       unique: null,
-      art: { tile: null, full: null },
+      art: { tile: null, card: null },
     },
   ],
   outfits: [
@@ -47,8 +86,36 @@ export const rawCardPool = {
       default_stars: 3,
       release: 1,
       portrait: null,
+      running_style: 'pace',
+      growth: { speed: 10, stamina: 0, power: 0, guts: 0, wit: 20 },
+      by_stars: {
+        '3': {
+          stats: { speed: 90, stamina: 80, power: 85, guts: 70, wit: 95 },
+          aptitudes: APTITUDES,
+          unique_skill: { id: 100011, level: 1 },
+        },
+        '4': {
+          stats: { speed: 99, stamina: 88, power: 94, guts: 77, wit: 105 },
+          aptitudes: { ...APTITUDES, long: 'A' },
+          unique_skill: { id: 100011, level: 2 },
+        },
+        '5': {
+          stats: { speed: 109, stamina: 97, power: 103, guts: 85, wit: 115 },
+          aptitudes: { ...APTITUDES, long: 'A' },
+          unique_skill: { id: 100011, level: 3 },
+        },
+      },
+      skills: [
+        { id: 200011, unlocks_at: 0 },
+        { id: 200021, unlocks_at: 2 },
+      ],
     },
   ],
+  skills: {
+    '100011': 'Made-Up Unique Sprint',
+    '200011': 'Pretend Straightaways',
+    '200021': 'Sample Corners',
+  },
 };
 
 /** The same card pool, as `parseCardPool` reads it. */
@@ -63,7 +130,23 @@ export const cardPool: CardPool = {
       type: 'speed',
       rarity: 'SSR',
       maxLevel: [30, 35, 40, 45, 50],
-      art: { tile: 'https://art.example/tile/30001.webp', full: null },
+      effects: [
+        { type: 1, byLimitBreak: [20, 22, 25, 25, 30] },
+        { type: 8, byLimitBreak: [0, 0, 0, 5, 5] },
+      ],
+      unique: {
+        level: 30,
+        unlocksAt: 0,
+        summary: 'Friendship Bonus and Training Bonus',
+        effects: [
+          { type: 1, value: 10 },
+          { type: 8, value: 5 },
+        ],
+      },
+      art: {
+        tile: 'https://art.example/tile/30001.webp',
+        card: 'https://art.example/card/30001.webp',
+      },
     },
     {
       id: 20001,
@@ -73,7 +156,9 @@ export const cardPool: CardPool = {
       type: 'wit',
       rarity: 'SR',
       maxLevel: [25, 30, 35, 40, 45],
-      art: { tile: null, full: null },
+      effects: [],
+      unique: null,
+      art: { tile: null, card: null },
     },
   ],
   outfits: [
@@ -85,6 +170,54 @@ export const cardPool: CardPool = {
       title: 'Plain Outfit',
       defaultStars: 3,
       portrait: null,
+      runningStyle: 'pace',
+      growth: { speed: 10, stamina: 0, power: 0, guts: 0, wit: 20 },
+      byStars: {
+        3: {
+          stats: { speed: 90, stamina: 80, power: 85, guts: 70, wit: 95 },
+          aptitudes: APTITUDES,
+          uniqueSkill: { id: 100011, level: 1 },
+        },
+        4: {
+          stats: { speed: 99, stamina: 88, power: 94, guts: 77, wit: 105 },
+          aptitudes: { ...APTITUDES, long: 'A' },
+          uniqueSkill: { id: 100011, level: 2 },
+        },
+        5: {
+          stats: { speed: 109, stamina: 97, power: 103, guts: 85, wit: 115 },
+          aptitudes: { ...APTITUDES, long: 'A' },
+          uniqueSkill: { id: 100011, level: 3 },
+        },
+      },
+      skills: [
+        { id: 200011, unlocksAt: 0 },
+        { id: 200021, unlocksAt: 2 },
+      ],
     },
   ],
+  icons: {
+    rarity: {
+      R: null,
+      SR: 'https://art.example/ui/sr.webp',
+      SSR: 'https://art.example/ui/ssr.webp',
+    },
+    cardType: {
+      speed: 'https://art.example/ui/speed.webp',
+      stamina: null,
+      power: null,
+      guts: null,
+      wit: null,
+      pal: null,
+      group: null,
+    },
+  },
+  effectTypes: {
+    1: { name: 'Friendship Bonus', description: 'Made-up text.' },
+    8: { name: 'Training Bonus', description: 'More made-up text.' },
+  },
+  skillNames: {
+    100011: 'Made-Up Unique Sprint',
+    200011: 'Pretend Straightaways',
+    200021: 'Sample Corners',
+  },
 };

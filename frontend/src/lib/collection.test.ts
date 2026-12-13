@@ -5,6 +5,8 @@ import {
   clearCollection,
   COLLECTION_KEY,
   cycleCard,
+  setCardLimitBreak,
+  setOutfitStars,
   cycleOutfit,
   emptyCollection,
   loadCollection,
@@ -80,6 +82,28 @@ describe('checkCollection', () => {
   });
 });
 
+describe('setCardLimitBreak', () => {
+  it('adds a card at a limit break with that limit break’s highest level', () => {
+    const other = { id: 20001, limit_break: 1, level: 12 };
+    const collection = setCardLimitBreak({ cards: [other], outfits: [] }, speed, 0);
+    expect(collection.cards).toEqual([other, { id: 30001, limit_break: 0, level: 30 }]);
+  });
+
+  it('changes an owned card in place, keeping to LB0 to MLB', () => {
+    let collection = setCardLimitBreak(emptyCollection(), speed, 2);
+    expect(collection.cards).toEqual([{ id: 30001, limit_break: 2, level: 40 }]);
+    collection = setCardLimitBreak(collection, speed, 9);
+    expect(collection.cards).toEqual([{ id: 30001, limit_break: 4, level: 50 }]);
+    collection = setCardLimitBreak(collection, speed, -1);
+    expect(collection.cards).toEqual([{ id: 30001, limit_break: 0, level: 30 }]);
+  });
+
+  it('removes the card for null', () => {
+    const collection = setCardLimitBreak(emptyCollection(), speed, 1);
+    expect(setCardLimitBreak(collection, speed, null).cards).toEqual([]);
+  });
+});
+
 describe('cycleCard', () => {
   it('steps from not owned through LB0 to MLB, then back to not owned', () => {
     let collection = emptyCollection();
@@ -90,11 +114,15 @@ describe('cycleCard', () => {
     }
     expect(seen).toEqual([0, 1, 2, 3, 4, null]);
   });
+});
 
-  it('sets the highest level for the limit break and leaves other cards alone', () => {
-    const other = { id: 20001, limit_break: 1, level: 12 };
-    const collection = cycleCard({ cards: [other], outfits: [] }, speed);
-    expect(collection.cards).toEqual([other, { id: 30001, limit_break: 0, level: 30 }]);
+describe('setOutfitStars', () => {
+  it('keeps the stars from the outfit’s default to 5, and removes it for null', () => {
+    let collection = setOutfitStars(emptyCollection(), outfit, 1);
+    expect(collection.outfits).toEqual([{ id: 100101, stars: 3 }]);
+    collection = setOutfitStars(collection, outfit, 9);
+    expect(collection.outfits).toEqual([{ id: 100101, stars: 5 }]);
+    expect(setOutfitStars(collection, outfit, null).outfits).toEqual([]);
   });
 });
 

@@ -8,8 +8,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
-  import { fetchCardPool, type CardPool } from './card-pool';
+  import { fetchCardPool, MAX_LIMIT_BREAK, type CardPool } from './card-pool';
   import CollectionEditor from './CollectionEditor.svelte';
+  import FileDrop from './FileDrop.svelte';
   import {
     checkCollection,
     clearCollection,
@@ -52,7 +53,6 @@
   let saveFailed = $state(false);
   /** What the last import did, as lines to show, and whether it failed. */
   let report = $state<{ failed: boolean; lines: string[] } | null>(null);
-  let dragging = $state(false);
 
   let loads: AbortController | null = null;
 
@@ -126,12 +126,6 @@
     report = { failed: false, lines };
   }
 
-  function ondrop(event: DragEvent) {
-    event.preventDefault();
-    dragging = false;
-    void importFiles(event.dataTransfer?.files ?? null);
-  }
-
   $effect(() => {
     document.documentElement.lang = language.current;
     document.title = t('deck.collection.title');
@@ -158,10 +152,12 @@
   {:else if !deckPlanner.enabled}
     <p class="status">{t('deck.unavailable')}</p>
   {:else}
-    <header class="intro">
-      <h1>{t('deck.collection.heading')}</h1>
-      <p>{t('deck.collection.intro')}</p>
-    </header>
+    {#if pool.phase !== 'ready'}
+      <header class="intro">
+        <h1>{t('deck.collection.heading')}</h1>
+        <p>{t('deck.collection.intro')}</p>
+      </header>
+    {/if}
 
     {#if pool.phase === 'loading'}
       <p class="status" role="status">{t('deck.pool.loading')}</p>
@@ -173,66 +169,56 @@
         <button type="button" onclick={loadPool}>{t('deck.pool.retry')}</button>
       </div>
     {:else}
-      <section
-        class="import"
-        class:dragging
-        aria-labelledby="import-heading"
-        ondragover={(event) => {
-          event.preventDefault();
-          dragging = true;
-        }}
-        ondragleave={() => (dragging = false)}
-        {ondrop}
-      >
-        <h2 id="import-heading">{t('deck.import.heading')}</h2>
-        <p>
-          {t('deck.import.about')}
-          <a href={UMADUMP_URL} target="_blank" rel="noopener noreferrer">{t('deck.import.get')}</a>
-        </p>
-        <p class="files">{t('deck.import.files')}</p>
-        <label class="choose">
-          <span>{t('deck.import.choose')}</span>
-          <input
-            class="visually-hidden"
-            type="file"
+      <CollectionEditor pool={pool.pool} {collection} onchange={update}>
+        {#snippet top()}
+          <header class="side-intro">
+            <h1>{t('deck.collection.heading')}</h1>
+            <p>{t('deck.collection.intro')}</p>
+          </header>
+          <dl class="counts">
+            <div>
+              <dd>{collection.cards.length}</dd>
+              <dt>{t('deck.count.cards')}</dt>
+            </div>
+            <div>
+              <dd>{collection.cards.filter((c) => c.limit_break === MAX_LIMIT_BREAK).length}</dd>
+              <dt>{t('deck.count.mlb')}</dt>
+            </div>
+            <div>
+              <dd>{collection.outfits.length}</dd>
+              <dt>{t('deck.count.outfits')}</dt>
+            </div>
+          </dl>
+          <FileDrop
+            id="import-heading"
+            heading={t('deck.import.heading')}
             accept=".json,application/json"
-            multiple
-            onchange={(event) => {
-              void importFiles(event.currentTarget.files);
-              event.currentTarget.value = '';
-            }}
-          />
-        </label>
-        {#if report}
-          <div
-            class="report"
-            class:failed={report.failed}
-            role={report.failed ? 'alert' : 'status'}
+            compact
+            link={{ href: UMADUMP_URL, label: t('deck.import.get') }}
+            onfiles={(files) => void importFiles(files)}
           >
-            {#each report.lines as line, i (i)}
-              <p>{line}</p>
-            {/each}
-          </div>
-        {/if}
-      </section>
-
-      <div class="summary">
-        <p>
-          {t('deck.summary', {
-            cards: collection.cards.length,
-            outfits: collection.outfits.length,
-          })}
-          <span class="kept">{t('deck.kept')}</span>
-        </p>
-        {#if collection.cards.length > 0 || collection.outfits.length > 0}
-          <button type="button" onclick={clear}>{t('deck.clear')}</button>
-        {/if}
-      </div>
-      {#if saveFailed}
-        <p class="report failed" role="alert">{t('deck.saveFailed')}</p>
-      {/if}
-
-      <CollectionEditor pool={pool.pool} {collection} onchange={update} />
+            {#if report}
+              <div
+                class="report"
+                class:failed={report.failed}
+                role={report.failed ? 'alert' : 'status'}
+              >
+                {#each report.lines as line, i (i)}
+                  <p>{line}</p>
+                {/each}
+              </div>
+            {/if}
+          </FileDrop>
+          {#if saveFailed}
+            <p class="report failed" role="alert">{t('deck.saveFailed')}</p>
+          {/if}
+        {/snippet}
+        {#snippet bottom()}
+          {#if collection.cards.length > 0 || collection.outfits.length > 0}
+            <button type="button" class="clear glass" onclick={clear}>{t('deck.clear')}</button>
+          {/if}
+        {/snippet}
+      </CollectionEditor>
     {/if}
   {/if}
 </main>
@@ -245,8 +231,8 @@
 
 <style>
   main {
-    max-width: 1100px;
-    padding-top: 40px;
+    max-width: var(--page-max);
+    padding-top: 24px;
   }
 
   .intro {
@@ -267,46 +253,48 @@
     font-size: 1.05rem;
   }
 
-  .status {
-    text-align: center;
-    color: var(--text-2);
+  .side-intro h1 {
+    margin-bottom: 4px;
+    font-size: 1.5rem;
   }
 
-  .import {
-    margin-top: 32px;
-    padding: 20px;
-    background: var(--card);
-    border: 1px dashed var(--border-strong);
-    border-radius: var(--radius);
-  }
-
-  .import.dragging {
-    border-color: var(--accent);
-  }
-
-  h2 {
-    margin: 0 0 8px;
-    font-size: 1.25rem;
-  }
-
-  .files {
+  .side-intro p {
+    margin: 0;
     color: var(--text-2);
     font-size: 0.9rem;
   }
 
-  .choose {
-    display: inline-block;
-    padding: 7px 14px;
-    color: var(--on-accent);
-    font-weight: 600;
-    background: var(--accent);
-    border-radius: var(--radius-sm);
-    cursor: pointer;
+  .counts {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin: 0;
+    text-align: center;
   }
 
-  .choose:focus-within {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+  .counts div {
+    display: flex;
+    flex-direction: column-reverse;
+    padding: 8px 4px;
+    background: var(--glass);
+    border: 1px solid var(--glass-edge);
+    border-radius: 14px;
+  }
+
+  .counts dd {
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+  }
+
+  .counts dt {
+    color: var(--muted);
+    font-size: 0.75rem;
+  }
+
+  .status {
+    text-align: center;
+    color: var(--text-2);
   }
 
   .report p {
@@ -317,23 +305,21 @@
     color: var(--down);
   }
 
-  .summary {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    align-items: center;
-    justify-content: space-between;
-    margin-top: 24px;
+  .report {
+    margin: 8px 4px 0;
+    font-size: 0.9rem;
   }
 
-  .summary p {
-    margin: 0;
+  .clear {
+    align-self: flex-end;
+    padding: 7px 16px;
     font-weight: 600;
+    border-radius: 999px;
   }
 
-  .kept {
-    margin-left: 8px;
-    color: var(--text-2);
-    font-weight: 400;
+  .clear:hover {
+    background: var(--glass-strong);
+    border-color: var(--down);
+    color: var(--down);
   }
 </style>

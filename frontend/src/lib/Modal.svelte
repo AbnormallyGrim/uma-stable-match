@@ -15,12 +15,14 @@
     title: string;
     /** What the heading shows in place of the plain `title`, such as a link. */
     heading?: Snippet;
+    /** A wider panel, for side-by-side content such as tables. */
+    wide?: boolean;
     /** Called when the dialog is closed. */
     onclose: () => void;
     children: Snippet;
   }
 
-  let { id, title, heading, onclose, children }: Props = $props();
+  let { id, title, heading, wide = false, onclose, children }: Props = $props();
 
   let panel: HTMLDivElement | undefined = $state();
   let closeButton: HTMLButtonElement | undefined = $state();
@@ -81,7 +83,14 @@
     if (event.target === event.currentTarget) close();
   }}
 >
-  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="{id}-title" bind:this={panel}>
+  <div
+    class="panel"
+    class:wide
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="{id}-title"
+    bind:this={panel}
+  >
     <header>
       <h2 id="{id}-title">
         {#if heading}{@render heading()}{:else}{title}{/if}
@@ -137,6 +146,10 @@
     border: 1px solid var(--border-strong);
     border-radius: 16px;
     box-shadow: 0 24px 64px rgb(0 0 0 / 35%);
+  }
+
+  .panel.wide {
+    width: min(880px, 100%);
   }
 
   header {
