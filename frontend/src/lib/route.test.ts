@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isDeckCollectionRoute,
   clubPath,
   clubRoute,
   isWishlistRoute,
@@ -264,5 +265,13 @@ describe('board routes', () => {
     expect(legacyBoardRedirect('/applications/ads/more', '')).toBeNull();
     expect(legacyBoardRedirect('/applications', '')).toBeNull();
     expect(legacyBoardRedirect('/recruitment-board', '')).toBeNull();
+  });
+});
+
+describe('isDeckCollectionRoute', () => {
+  it('matches the collection page, with or without a trailing slash', () => {
+    expect(isDeckCollectionRoute('/deck-planner/collection')).toBe(true);
+    expect(isDeckCollectionRoute('/deck-planner/collection/')).toBe(true);
+    expect(isDeckCollectionRoute('/deck-planner')).toBe(false);
   });
 });

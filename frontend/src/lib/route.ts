@@ -179,3 +179,11 @@ export const LOGIN_PATH = '/login';
 export function isLoginRoute(pathname: string): boolean {
   return pathname === LOGIN_PATH || pathname === `${LOGIN_PATH}/`;
 }
+
+/** The address of the Deck Planner's collection page, where a player enters their cards. */
+export const DECK_COLLECTION_PATH = '/deck-planner/collection';
+
+/** Whether `pathname` is the Deck Planner's collection page. */
+export function isDeckCollectionRoute(pathname: string): boolean {
+  return pathname === DECK_COLLECTION_PATH || pathname === `${DECK_COLLECTION_PATH}/`;
+}

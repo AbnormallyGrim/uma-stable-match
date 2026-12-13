@@ -612,6 +612,33 @@ Analytics are off unless the server's `WEB_ANALYTICS_TOKEN` is set. Both the sea
 
 The Deck Planner is in development and hidden behind the server's `ENABLE_DECK_PLANNER` setting, off by default. `applyFeatures()` reads it from `GET /api/v1/features` into `deckPlanner.enabled` (`src/lib/deck-planner.svelte.ts`). Everything players could see of the Deck Planner (links, pages, buttons) shows only when it's `true`, so it can be merged piece by piece and switched on when it's ready.
 
+### Card pool
+
+`fetchCardPool()` (`src/lib/card-pool.ts`) reads `GET /api/v1/deck-planner/current`, then the card pool at that version, which the browser keeps for good. If a new version is published between the two requests, it asks once more. With nothing published it returns `null`. Cards and outfits the pages can't use (an unknown type or rarity, missing levels) are left out, and an image URL that isn't `https` counts as missing.
+
+Each card's `art.tile` and each outfit's `portrait` is a full URL, or `null` until the image is uploaded; the pages show a plain grey square instead.
+
+### Collection page
+
+`/deck-planner/collection` (`DeckCollectionPage.svelte`) is where a player enters the cards and umas they own. It isn't in the navbar yet. Until `GET /api/v1/features` answers it shows "Loading…", and with the Deck Planner off, only "The Deck Planner isn't available yet." and no requests for its data.
+
+- **Kept in this browser only.** The collection is saved in `localStorage` under `uma-stable-match:deck-collection`, as `{"cards": [{"id", "limit_break", "level"}], "outfits": [{"id", "stars"}]}`, the same fields a deck request's `collection` has. It's checked against the card pool when the page loads, and **Clear collection** removes it.
+- **Checks** (`checkCollection` in `src/lib/collection.ts`), the same rules a deck request gets: every card and outfit is in the card pool and listed once, a limit break is 0 to 4, a level 1 to the card's highest at that limit break, and stars from the outfit's default to 5. Anything else is left out, and an import says how many entries it skipped.
+- **Entered by hand** (`CollectionEditor.svelte`), for players without a PC: a grid of support cards and one of umas, filtered by name, card type and "Owned only". Each tap steps a card through not owned, LB0 to MLB, then not owned again, at the highest level for its limit break. An uma steps from its default stars to 5★, then not owned.
+
+### UmaDump import
+
+[UmaDump](https://werseter.github.io/umadump/) saves a player's own game data as JSON on PC. The page links to it and reads its files in the browser (`src/lib/umadump.ts`); nothing is uploaded. Players choose the files or drop them on the import box. Each file is optional, and only these fields are read; the rest of each file (player ID, dates, race results, memo) is ignored and never kept:
+
+| File | Field | Becomes |
+|---|---|---|
+| `support_card_data.json` | `support_card_id`, `limit_break_count`, `extra_data.level` | The collection's cards, replacing those already there |
+| `card_data.json` | `card_id`, `rarity` (its star level) | The collection's umas, replacing those already there |
+| `trained_chara_data.json` | `trained_chara_id`, `card_id`, `factor_info_array[].factor_id` | A trained uma to pick as a parent: its outfit and sparks |
+| | `succession_chara_array[]`: `position_id` (10, 20), `card_id`, `factor_info_array` | Its own parents, in slot order. A `card_id` of 0 is an empty slot |
+
+Trained umas are kept in `sessionStorage` under `uma-stable-match:deck-trained`, so they're gone when the browser session ends, and never saved with the collection. A file that isn't JSON, isn't in UmaDump's format, or has a card without `extra_data.level` (every owned card has one) loads nothing, and the page names the file.
+
 ## Language
 
 The Japanese translation is behind the server's `ENABLE_JAPANESE` setting, off by default. At startup both the search and the club page ask `GET /api/v1/features`, through the same `applyFeatures()`; if the answer is missing or fails, they stay in English. With it on, a translate button appears in the top bar and the saved choice (`en` or `ja`) is shown, and a visitor with no saved choice gets English. The choice is saved in a `uma-stable-match-language` cookie on `umastable.com`, so it carries over to the website and back, and in local storage under `uma-stable-match:language`. The cookie wins when both are set; local storage covers choices made before the cookie existed, and hosts such as `localhost`, where the cookie stays on that host.

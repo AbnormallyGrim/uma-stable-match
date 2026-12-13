@@ -871,6 +871,69 @@ export const en = {
   'ads.inviteRefused':
     'The invitation couldn’t be sent. The trainer may have too many, or your club isn’t taking applications through Discord yet.',
   'ads.inviteError': 'We couldn’t send the invitation. Try again in a moment.',
+
+  'deck.loading': 'Loading…',
+  'deck.unavailable': 'The Deck Planner isn’t available yet.',
+  'deck.collection.title': 'Collection · Deck Planner',
+  'deck.collection.heading': 'Your collection',
+  'deck.collection.intro':
+    'Load your support cards and umas from UmaDump, or tap them in by hand. The Deck Planner builds decks from what you own.',
+  'deck.pool.loading': 'Loading the cards…',
+  'deck.pool.missing': 'The card list isn’t ready yet. Try again later.',
+  'deck.pool.error': 'We couldn’t load the card list.',
+  'deck.pool.retry': 'Try again',
+  'deck.import.heading': 'Load from UmaDump',
+  'deck.import.about':
+    'UmaDump saves your game data on PC while the game is open. Load its files here, or drop them on this box.',
+  'deck.import.get': 'Get UmaDump',
+  'deck.import.files':
+    'support_card_data.json replaces your cards, card_data.json your umas, and trained_chara_data.json gives the trained umas to pick parents from.',
+  'deck.import.choose': 'Choose files',
+  'deck.import.cards': ({ n }: { n: number }) =>
+    `Loaded ${n} support ${n === 1 ? 'card' : 'cards'}.`,
+  'deck.import.outfits': ({ n }: { n: number }) => `Loaded ${n} ${n === 1 ? 'uma' : 'umas'}.`,
+  'deck.import.trained': ({ n }: { n: number }) =>
+    `Kept ${n} trained ${n === 1 ? 'uma' : 'umas'} for this browser session, to pick parents from.`,
+  'deck.import.skipped': ({ n }: { n: number }) =>
+    `Skipped ${n} ${n === 1 ? 'entry' : 'entries'} that aren’t in the card list yet or aren’t valid.`,
+  'deck.import.noFiles':
+    'None of those are UmaDump’s files. Choose support_card_data.json, card_data.json or trained_chara_data.json.',
+  'deck.import.not-json': ({ file }: { file: string }) => `${file} isn’t a JSON file.`,
+  'deck.import.not-umadump': ({ file }: { file: string }) =>
+    `${file} doesn’t look like UmaDump’s file. Nothing was loaded.`,
+  'deck.import.incomplete': ({ file }: { file: string }) =>
+    `${file} looks incomplete. Save it again with UmaDump. Nothing was loaded.`,
+  'deck.summary': ({ cards, outfits }: { cards: number; outfits: number }) =>
+    `${cards} support ${cards === 1 ? 'card' : 'cards'} and ${outfits} ${outfits === 1 ? 'uma' : 'umas'}`,
+  'deck.kept': 'Kept in this browser only.',
+  'deck.clear': 'Clear collection',
+  'deck.clear.confirm': 'Remove every card and uma from this browser?',
+  'deck.saveFailed': 'This browser didn’t keep your collection: its storage is full or blocked.',
+  'deck.editor.heading': 'Enter by hand',
+  'deck.tab.cards': 'Support cards',
+  'deck.tab.outfits': 'Umas',
+  'deck.cards.hint':
+    'Tap a card to step it through LB0 to MLB, then back to not owned. Cards entered by hand count as max level.',
+  'deck.outfits.hint': 'Tap an uma to step it through its star levels, then back to not owned.',
+  'deck.filter.search': 'Search by name',
+  'deck.filter.type': 'Card type',
+  'deck.filter.allTypes': 'All types',
+  'deck.filter.owned': 'Owned only',
+  'deck.type.speed': 'Speed',
+  'deck.type.stamina': 'Stamina',
+  'deck.type.power': 'Power',
+  'deck.type.guts': 'Guts',
+  'deck.type.wit': 'Wit',
+  'deck.type.pal': 'Pal',
+  'deck.type.group': 'Group',
+  'deck.noMatch': 'Nothing matches.',
+  'deck.notOwned': 'Not owned',
+  'deck.lb': ({ n }: { n: number }) => `LB${n}`,
+  'deck.mlb': 'MLB',
+  'deck.stars': ({ n }: { n: number }) => `${n}★`,
+  'deck.card.label': ({ name, rarity, state }: { name: string; rarity: string; state: string }) =>
+    `${name}, ${rarity}: ${state}`,
+  'deck.outfit.label': ({ name, state }: { name: string; state: string }) => `${name}: ${state}`,
 };
 
 /** The messages every language provides. */

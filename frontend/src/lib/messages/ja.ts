@@ -861,4 +861,64 @@ export const ja: Catalog = {
   'ads.inviteRefused':
     '招待を送れませんでした。相手の招待が上限に達しているか、サークルがまだDiscordで申請を受け付けていない可能性があります。',
   'ads.inviteError': '招待を送れませんでした。しばらくしてからもう一度お試しください。',
+
+  'deck.loading': '読み込み中…',
+  'deck.unavailable': 'デッキプランナーはまだ利用できません。',
+  'deck.collection.title': '所持カード · デッキプランナー',
+  'deck.collection.heading': '所持カード',
+  'deck.collection.intro':
+    'UmaDumpからサポートカードとウマ娘を読み込むか、手動で入力してください。デッキプランナーは所持しているカードからデッキを組みます。',
+  'deck.pool.loading': 'カードを読み込み中…',
+  'deck.pool.missing': 'カード一覧の準備がまだできていません。しばらくしてからお試しください。',
+  'deck.pool.error': 'カード一覧を読み込めませんでした。',
+  'deck.pool.retry': '再試行',
+  'deck.import.heading': 'UmaDumpから読み込む',
+  'deck.import.about':
+    'UmaDumpはゲームの起動中にPCでゲームデータを保存します。そのファイルをここで読み込むか、この枠にドロップしてください。',
+  'deck.import.get': 'UmaDumpを入手',
+  'deck.import.files':
+    'support_card_data.jsonはサポートカードを、card_data.jsonはウマ娘を置き換え、trained_chara_data.jsonは継承元に選べる育成済みウマ娘を読み込みます。',
+  'deck.import.choose': 'ファイルを選択',
+  'deck.import.cards': ({ n }) => `サポートカードを${n}枚読み込みました。`,
+  'deck.import.outfits': ({ n }) => `ウマ娘を${n}人読み込みました。`,
+  'deck.import.trained': ({ n }) =>
+    `育成済みウマ娘${n}人を、継承元に選べるようこのブラウザのセッション中だけ保持します。`,
+  'deck.import.skipped': ({ n }) => `カード一覧にまだないか、正しくない${n}件をスキップしました。`,
+  'deck.import.noFiles':
+    'UmaDumpのファイルが含まれていません。support_card_data.json、card_data.json、trained_chara_data.jsonのいずれかを選んでください。',
+  'deck.import.not-json': ({ file }) => `${file}はJSONファイルではありません。`,
+  'deck.import.not-umadump': ({ file }) =>
+    `${file}はUmaDumpのファイルではないようです。何も読み込んでいません。`,
+  'deck.import.incomplete': ({ file }) =>
+    `${file}が不完全なようです。UmaDumpで保存し直してください。何も読み込んでいません。`,
+  'deck.summary': ({ cards, outfits }) => `サポートカード${cards}枚、ウマ娘${outfits}人`,
+  'deck.kept': 'このブラウザにのみ保存されます。',
+  'deck.clear': '所持カードを消去',
+  'deck.clear.confirm': 'このブラウザからすべてのカードとウマ娘を消去しますか？',
+  'deck.saveFailed':
+    'このブラウザに所持カードを保存できませんでした。ストレージがいっぱいか、ブロックされています。',
+  'deck.editor.heading': '手動で入力',
+  'deck.tab.cards': 'サポートカード',
+  'deck.tab.outfits': 'ウマ娘',
+  'deck.cards.hint':
+    'カードをタップすると0凸から完凸まで進み、その次は未所持に戻ります。手動で入力したカードは最大レベルとして扱います。',
+  'deck.outfits.hint': 'ウマ娘をタップすると星の数が上がり、その次は未所持に戻ります。',
+  'deck.filter.search': '名前で検索',
+  'deck.filter.type': 'カードタイプ',
+  'deck.filter.allTypes': 'すべてのタイプ',
+  'deck.filter.owned': '所持のみ',
+  'deck.type.speed': 'スピード',
+  'deck.type.stamina': 'スタミナ',
+  'deck.type.power': 'パワー',
+  'deck.type.guts': '根性',
+  'deck.type.wit': '賢さ',
+  'deck.type.pal': '友人',
+  'deck.type.group': 'グループ',
+  'deck.noMatch': '該当するものがありません。',
+  'deck.notOwned': '未所持',
+  'deck.lb': ({ n }) => `${n}凸`,
+  'deck.mlb': '完凸',
+  'deck.stars': ({ n }) => `★${n}`,
+  'deck.card.label': ({ name, rarity, state }) => `${name}、${rarity}：${state}`,
+  'deck.outfit.label': ({ name, state }) => `${name}：${state}`,
 };
