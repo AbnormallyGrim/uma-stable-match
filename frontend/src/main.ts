@@ -10,10 +10,12 @@ import AdsPage from './lib/AdsPage.svelte';
 import ApplicationsPage from './lib/ApplicationsPage.svelte';
 import ClubApplicationsPage from './lib/ClubApplicationsPage.svelte';
 import ClubComparePage from './lib/ClubComparePage.svelte';
+import DeckCollectionPage from './lib/DeckCollectionPage.svelte';
 import LoginPage from './lib/LoginPage.svelte';
 import {
   applicationsRoute,
   clubRoute,
+  isDeckCollectionRoute,
   isLoginRoute,
   isSettingsRoute,
   isWishlistRoute,
@@ -92,6 +94,8 @@ if (!shouldRedirectToLogin) {
     mount(ApplicationsPage, { target, props: { error: applications.error } });
   } else if (isWishlistRoute(window.location.pathname)) {
     mount(WishlistPage, { target });
+  } else if (isDeckCollectionRoute(window.location.pathname)) {
+    mount(DeckCollectionPage, { target });
   } else if (isSettingsPath) {
     mount(SettingsPage, { target });
   } else if (isLoginRoute(window.location.pathname)) {

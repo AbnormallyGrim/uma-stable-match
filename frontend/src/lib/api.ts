@@ -332,7 +332,12 @@ export async function fetchFeatures(options: RequestOptions = {}): Promise<Featu
   };
 }
 
-async function getJson<T>(path: string, options: RequestOptions, token: string | null): Promise<T> {
+/** `GET`s `path` as JSON, sending `token` as a bearer token when given. Throws `ApiError`. */
+export async function getJson<T>(
+  path: string,
+  options: RequestOptions,
+  token: string | null,
+): Promise<T> {
   options.signal?.throwIfAborted();
   const fetchFn = options.fetch ?? globalThis.fetch;
   const controller = new AbortController();

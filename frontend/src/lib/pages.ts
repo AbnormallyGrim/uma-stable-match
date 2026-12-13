@@ -5,6 +5,7 @@ import {
   BOARD_PATH,
   APPLICATIONS_PATH,
   applicationsRoute,
+  isDeckCollectionRoute,
   isLoginRoute,
   isSettingsRoute,
   isWishlistRoute,
@@ -94,11 +95,12 @@ export function markPageSeen(storage: Storage | undefined, id: Page['id']) {
 }
 
 /**
- * The page `pathname` belongs to, or `null` for the settings page, which isn't in the navbar. The
- * club page is part of the finder, sign-in of applications, and the recruitment board is its own page.
+ * The page `pathname` belongs to, or `null` for the settings and Deck Planner pages, which aren't in
+ * the navbar. The club page is part of the finder, sign-in of applications, and the recruitment
+ * board is its own page.
  */
 export function currentPage(pathname: string): Page['id'] | null {
-  if (isSettingsRoute(pathname)) {
+  if (isSettingsRoute(pathname) || isDeckCollectionRoute(pathname)) {
     return null;
   }
   const applications = applicationsRoute(pathname, '');

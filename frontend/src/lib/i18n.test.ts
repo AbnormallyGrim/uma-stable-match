@@ -52,6 +52,9 @@ describe('the English catalog', () => {
 // Values for every message that takes them.
 const SAMPLE = {
   n: 2,
+  lb: 'LB2',
+  stat: 'Speed',
+  level: 35,
   total: 3,
   shown: 1,
   place: 4,
@@ -84,6 +87,11 @@ const SAMPLE = {
   pages: 3,
   club: 'Example',
   minutes: 30,
+  file: 'example.json',
+  cards: 2,
+  outfits: 1,
+  rarity: 'SSR',
+  state: 'LB2',
 } as never;
 
 function text(message: unknown): string {

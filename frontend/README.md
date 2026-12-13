@@ -612,6 +612,40 @@ Analytics are off unless the server's `WEB_ANALYTICS_TOKEN` is set. Both the sea
 
 The Deck Planner is in development and hidden behind the server's `ENABLE_DECK_PLANNER` setting, off by default. `applyFeatures()` reads it from `GET /api/v1/features` into `deckPlanner.enabled` (`src/lib/deck-planner.svelte.ts`). Everything players could see of the Deck Planner (links, pages, buttons) shows only when it's `true`, so it can be merged piece by piece and switched on when it's ready.
 
+### Card pool
+
+`fetchCardPool()` (`src/lib/card-pool.ts`) reads `GET /api/v1/deck-planner/current`, then the card pool at that version, which the browser keeps for good. If a new version is published between the two requests, it asks once more. With nothing published it returns `null`. Cards and outfits the pages can't use (an unknown type or rarity, missing levels) are left out, and an image URL that isn't `https` counts as missing, except `http` on `localhost` or `127.0.0.1`, for trying the pages locally.
+
+Each image is a full URL, or `null` until it's uploaded, and the pages draw a plain placeholder instead:
+
+- per card, `art.tile` (256×256, for the tier list) and `art.card` (384×512, the card as the game lists it, in its rarity's frame);
+- per outfit, `portrait`;
+- `icons.rarity` (the game's R, SR and SSR emblems) and `icons.cardType` (its icon for each card type), read from the card pool's `ui`.
+
+### Collection page
+
+`/deck-planner/collection` (`DeckCollectionPage.svelte`) is where a player enters the cards and trainees (the game's umas, one per outfit) they own. It isn't in the navbar yet. Until `GET /api/v1/features` answers it shows "Loading…", and with the Deck Planner off, only "The Deck Planner isn't available yet." and no requests for its data.
+
+- **Kept in this browser only.** The collection is saved in `localStorage` under `uma-stable-match:deck-collection`, as `{"cards": [{"id", "limit_break", "level"}], "outfits": [{"id", "stars"}]}`, the same fields a deck request's `collection` has. It's checked against the card pool when the page loads, and **Clear collection** removes it.
+- **Checks** (`checkCollection` in `src/lib/collection.ts`), the same rules a deck request gets: every card and outfit is in the card pool and listed once, a limit break is 0 to 4, a level 1 to the card's highest at that limit break, and stars from the outfit's default to 5. Anything else is left out, and an import says how many entries it skipped.
+- **Layout** (`CollectionEditor.svelte`). The page uses the full width: a sticky frosted-glass sidebar on the left, beside the grid. The sidebar holds the heading, counts (cards, cards at MLB, trainees), the upload box, a **Support cards / Trainees** switch, the search, the filters, two pills side by side (**Quick select** and **Owned only**) and **Clear collection**. Below 900px the sidebar sits above the grid and stops sticking; on phones the filters and pills fold behind a button beside the search, as the navbar's extra buttons do, with a dot while any is on.
+- **Cards** are drawn as the game lists them (`CardFace.svelte`: `art.card`, with the rarity's emblem over the top left corner and the card type's icon in the top right; cards not owned are faded and grey), filtered by name, rarity and card type (toggle buttons showing the game's emblems and type icons; several can be pressed, and none pressed shows all). A card opens a dialog (`CardDialog.svelte`): the framed card beside its rarity, type and unique effect (highlighted in gold), then a − / + stepper (`Stepper.svelte`) for the copies owned, then its effects at each limit break's highest level side by side (names from the card pool's `effect_types`, the owned limit break highlighted). **+** on a card not owned adds it at LB0, then one limit break at a time up to MLB; **−** at LB0 removes it. Cards are always at the highest level for their limit break.
+- **Trainees** are portraits at the same size as the cards, filtered by name, starting stars (1★ to 3★), running style, and aptitude A or better (turf, dirt, sprint, mile, medium, long; at her owned stars, or starting stars if not owned; several pressed means all of them). A trainee opens `TraineeDialog.svelte`: her portrait beside her running style, starting stars and growth bonuses, a stars stepper (**+** on one not owned adds her at her starting stars, then up to 5★; **−** at her starting stars removes her), her base stats (stat icons, bars, growth %), aptitudes, unique skill (highlighted, with its level), innate skills and potential skills (with the level they unlock at), all at her owned stars, or her starting stars if not owned. They come from the card pool's outfit `running_style`, `growth`, `by_stars` and `skills`, with skill names from its top-level `skills`.
+- **Quick select.** With the pill on, a tap steps a card (not owned, LB0 … MLB, not owned) or a trainee (starting stars … 5★, not owned) instead of opening its dialog.
+
+### UmaDump import
+
+[UmaDump](https://werseter.github.io/umadump/) saves a player's own game data as JSON on PC. The page reads its files in the browser (`src/lib/umadump.ts`); nothing is sent anywhere. Players drop the files on the "Upload your collection" box in the sidebar or browse for them (`FileDrop.svelte`: a frosted glass panel like the navbar's, or with `compact`, as here, no panel of its own inside one that is already glass; listing the files last given by name and size, with what the import did under them, and a "Get UmaDump" link under the drop zone, on the right). The page's other controls (tabs, search, filter buttons, pills, trainee tiles, **Clear collection**) share the same glass. Each file is optional, and only these fields are read; the rest of each file (player ID, dates, race results, memo) is ignored and never kept:
+
+| File | Field | Becomes |
+|---|---|---|
+| `support_card_data.json` | `support_card_id`, `limit_break_count`, `extra_data.level` | The collection's cards, replacing those already there |
+| `card_data.json` | `card_id`, `rarity` (its star level) | The collection's trainees, replacing those already there |
+| `trained_chara_data.json` | `trained_chara_id`, `card_id`, `factor_info_array[].factor_id` | A trained uma to pick as a parent: its outfit and sparks |
+| | `succession_chara_array[]`: `position_id` (10, 20), `card_id`, `factor_info_array` | Its own parents, in slot order. A `card_id` of 0 is an empty slot |
+
+Trained umas are kept in `sessionStorage` under `uma-stable-match:deck-trained`, so they're gone when the browser session ends, and never saved with the collection. A file that isn't JSON, isn't in UmaDump's format, or has a card without `extra_data.level` (every owned card has one) loads nothing, and the page names the file.
+
 ## Language
 
 The Japanese translation is behind the server's `ENABLE_JAPANESE` setting, off by default. At startup both the search and the club page ask `GET /api/v1/features`, through the same `applyFeatures()`; if the answer is missing or fails, they stay in English. With it on, a translate button appears in the top bar and the saved choice (`en` or `ja`) is shown, and a visitor with no saved choice gets English. The choice is saved in a `uma-stable-match-language` cookie on `umastable.com`, so it carries over to the website and back, and in local storage under `uma-stable-match:language`. The cookie wins when both are set; local storage covers choices made before the cookie existed, and hosts such as `localhost`, where the cookie stays on that host.
