@@ -919,6 +919,17 @@ export const en = {
   'deck.editor.label': 'Your cards and trainees',
   'deck.import.outfits': ({ n }: { n: number }) =>
     `Loaded ${n} ${n === 1 ? 'trainee' : 'trainees'}.`,
+  'deck.account.loading': 'Loading the collection saved to your account…',
+  'deck.account.unreadable': 'We couldn’t load the collection saved to your account.',
+  'deck.account.saving': 'Saving to your account…',
+  'deck.account.saved': 'Saved to your account.',
+  'deck.account.failed': 'Your latest changes aren’t saved to your account yet.',
+  'deck.session.kept': 'Kept for this browser session only.',
+  'deck.session.signedOut': 'You were signed out, so this is kept for this browser session only.',
+  'deck.session.signIn': 'Sign in with Discord to save it.',
+  'deck.dropped': ({ n }: { n: number }) =>
+    `Left out ${n} ${n === 1 ? 'entry' : 'entries'} that ${n === 1 ? 'isn’t' : 'aren’t'} in the card list any more.`,
+  'deck.clear.confirmAccount': 'Delete every card and trainee saved to your account?',
   'deck.clear.confirm': 'Remove every card and trainee from this browser?',
   'deck.tab.outfits': 'Trainees',
   'deck.count.cards': 'cards',
