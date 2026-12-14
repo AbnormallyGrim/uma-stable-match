@@ -12,8 +12,12 @@
   import { emptyCollection, sessionStorageOrNone, type Collection } from './collection';
   import DeckGoal from './DeckGoal.svelte';
   import { deckPlanner } from './deck-planner.svelte';
+  import DeckResult from './DeckResult.svelte';
   import {
+    buildDeck,
+    deckProblems,
     deckRequest,
+    describeDeckError,
     fetchCms,
     fitGoal,
     loadSetup,
@@ -22,6 +26,7 @@
     withoutParent,
     withParent,
     type CmChoice,
+    type Deck,
     type Goal,
     type Lineage,
   } from './deck-setup';
@@ -32,6 +37,7 @@
   import RankBadge from './RankBadge.svelte';
   import { applyFeatures } from './features';
   import { HumanCheck } from './human';
+  import type { ErrorMessage } from './states';
   import { t } from './i18n';
   import { language } from './language.svelte';
   import NavBar from './NavBar.svelte';
@@ -85,6 +91,15 @@
       : undefined,
   );
   const check = $derived(data.phase === 'ready' ? deckRequest(setup, collection, data.pool) : null);
+  /** The request as sent, to tell whether the setup changed since the deck was built. */
+  const requestKey = $derived(check && 'request' in check ? JSON.stringify(check.request) : null);
+
+  /** The last deck built, with the request and goal it was built for. */
+  let result = $state<{ deck: Deck; key: string; goal: Goal['kind'] } | null>(null);
+  let building = $state(false);
+  let buildError = $state<{ message: ErrorMessage; problems: string[] } | null>(null);
+  const stale = $derived(result !== null && result.key !== requestKey);
+
   const scenarioOptions = $derived(
     data.phase === 'ready'
       ? [
@@ -112,6 +127,7 @@
   const human = new HumanCheck();
   let loads: AbortController | null = null;
   let cmLoads: AbortController | null = null;
+  let builds: AbortController | null = null;
 
   const aborted = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
 
@@ -150,6 +166,28 @@
       },
       (error: unknown) => {
         if (!aborted(error)) cms = { phase: 'error' };
+      },
+    );
+  }
+
+  function build() {
+    if (!check || !('request' in check) || requestKey === null) return;
+    builds?.abort();
+    const controller = new AbortController();
+    builds = controller;
+    const key = requestKey;
+    const goal = setup.goal.kind;
+    building = true;
+    buildError = null;
+    buildDeck(check.request, { signal: controller.signal, human }).then(
+      (deck) => {
+        result = { deck, key, goal };
+        building = false;
+      },
+      (error: unknown) => {
+        if (aborted(error)) return;
+        buildError = { message: describeDeckError(error), problems: deckProblems(error) };
+        building = false;
       },
     );
   }
@@ -223,6 +261,7 @@
       features.abort();
       loads?.abort();
       cmLoads?.abort();
+      builds?.abort();
     };
   });
 </script>
@@ -407,12 +446,33 @@
           </span>
         </div>
 
-        {#if check}
-          <div class="panel glass" aria-labelledby="deck-status" role="region">
+        {#if check && (!('request' in check) || result === null || stale || buildError)}
+          <div class="panel glass" aria-labelledby="deck-status" aria-busy={building} role="region">
             <h2 id="deck-status">{t('deck.setup.status')}</h2>
             {#if 'request' in check}
-              <p>{t('deck.setup.ready')}</p>
-              <p class="muted">{t('deck.setup.buildSoon')}</p>
+              <div class="ready">
+                <p>{stale ? t('deck.build.stale') : t('deck.setup.ready')}</p>
+                <button type="button" class="build" disabled={building} onclick={build}>
+                  {building
+                    ? t('deck.build.building')
+                    : result
+                      ? t('deck.build.again')
+                      : t('deck.build.button')}
+                </button>
+              </div>
+              {#if buildError}
+                <div class="error" role="alert">
+                  <p><strong>{buildError.message.title}</strong></p>
+                  <p class="muted">{buildError.message.detail}</p>
+                  {#if buildError.problems.length > 0}
+                    <ul class="needs">
+                      {#each buildError.problems as problem, i (i)}
+                        <li>{problem}</li>
+                      {/each}
+                    </ul>
+                  {/if}
+                </div>
+              {/if}
             {:else}
               <ul class="needs">
                 {#each check.missing as gap (gap)}
@@ -423,6 +483,12 @@
                 {/each}
               </ul>
             {/if}
+          </div>
+        {/if}
+
+        {#if result}
+          <div class="built" class:stale>
+            <DeckResult deck={result.deck} pool={data.pool} goal={result.goal} />
           </div>
         {/if}
       </section>
@@ -721,6 +787,38 @@
 
   .muted {
     color: var(--text-2);
+  }
+
+  .ready {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .build {
+    height: 40px;
+    padding: 0 20px;
+    color: var(--on-accent);
+    font-weight: 700;
+    background: var(--accent);
+    border: 0;
+    border-radius: 12px;
+    cursor: pointer;
+  }
+
+  .build:disabled {
+    opacity: 0.7;
+    cursor: progress;
+  }
+
+  .error {
+    margin-top: 12px;
+  }
+
+  .built.stale {
+    opacity: 0.55;
   }
 
   .needs {
