@@ -2,7 +2,9 @@
   @component
   The tier list poster, one card type at a time: type tabs beside scenario, limit break and rarity,
   then a row per tier. Hovering a card shows its score at every limit break; clicking it opens its
-  dialog. The footer names what is shown, so a screenshot explains itself.
+  dialog. The footer names what is shown, so a screenshot explains itself. Given the player's
+  cards, it fades the rest, marks each owned card's limit break and tier there, sums them up above
+  the poster, and opens the hover and dialog at the player's own limit break.
 -->
 
 <script lang="ts">
@@ -21,6 +23,7 @@
     biggestGain,
     copyGains,
     formatScore,
+    myCardsSummary,
     rankedCards,
     TIER_TYPES,
     tierRows,
@@ -36,11 +39,13 @@
     address: string;
     /** The view to start on, such as from the address's query. */
     initial?: Partial<TierView>;
+    /** The player's cards and their limit breaks, to show them ("Show my cards"); `null` for all. */
+    owned?: ReadonlyMap<number, number> | null;
     /** Called when the view changes, to keep it in the address. */
     onview?: (view: TierView) => void;
   }
 
-  let { pool, tiers, address, initial = {}, onview }: Props = $props();
+  let { pool, tiers, address, initial = {}, owned = null, onview }: Props = $props();
 
   const LIMIT_BREAKS = Array.from({ length: MAX_LIMIT_BREAK + 1 }, (_, i) => i);
   const lbLabel = (lb: number) =>
@@ -77,6 +82,7 @@
       ]),
     ),
   );
+  const summary = $derived(owned ? myCardsSummary(cards, type, rarities, owned) : null);
   /** All of the type, any rarity: what ranks are out of. */
   const rankedOfType = $derived(cards.filter((c) => c.type === type).length);
 
@@ -94,18 +100,28 @@
     else if (rarities.length > 1) rarities = rarities.filter((r) => r !== rarity);
   }
 
+  /** The player's limit break of `entry` while showing their cards, else `null`. */
+  const yours = (entry: RankedCard): number | null => owned?.get(entry.id) ?? null;
+  /** The limit break the hover and dialog are about: the player's own, or the one viewed. */
+  const focus = (entry: RankedCard): number => yours(entry) ?? limitBreak;
+
   function showHint(entry: RankedCard, event: MouseEvent) {
     hover = { entry, x: event.clientX, y: event.clientY };
   }
 
   function tileLabel(entry: RankedCard): string {
     const at = entry.byLimitBreak[limitBreak]!;
-    return t('deck.tiers.tile', {
+    const label = t('deck.tiers.tile', {
       name: cardDisplayName(entry.card),
       rarity: entry.rarity,
       tier: at.tier,
       score: formatScore(at.score),
     });
+    if (!owned) return label;
+    const own = yours(entry);
+    return own === null
+      ? `${label}. ${t('deck.tiers.mine.notOwned')}`
+      : `${label}. ${t('deck.tiers.mine.yours', { lb: lbLabel(own), tier: entry.byLimitBreak[own]!.tier })}`;
   }
 
   function open(entry: RankedCard) {
@@ -179,7 +195,30 @@
   </div>
 </div>
 
-<div class="poster glass">
+{#if summary}
+  <div class="summary glass" role="status">
+    <p>
+      <b>{summary.owned}</b>
+      <span>{t('deck.tiers.mine.owned', { n: summary.shown, type: t(`deck.type.${type}`) })}</span>
+    </p>
+    <p><b>{summary.good}</b> <span>{t('deck.tiers.mine.good')}</span></p>
+    <p>
+      <span>{t('deck.tiers.mine.chase')}</span>
+      {#if summary.chase}
+        <b>{cardDisplayName(summary.chase.entry.card)}</b>
+        <span class="path">
+          <TierLetter tier={summary.chase.fromTier} />
+          {lbLabel(summary.chase.from)} → <TierLetter tier={summary.chase.toTier} />
+          {lbLabel(MAX_LIMIT_BREAK)}
+        </span>
+      {:else}
+        <b>{t('deck.tiers.mine.noChase')}</b>
+      {/if}
+    </p>
+  </div>
+{/if}
+
+<div class="poster glass" class:mine={owned !== null}>
   {#each rows as row (row.tier)}
     <section class="row" aria-label={t('deck.tiers.row', { tier: row.tier })}>
       <div class="label t-{row.tier.toLowerCase()}" aria-hidden="true"><b>{row.tier}</b></div>
@@ -189,7 +228,8 @@
         {:else}
           <ul class="cards">
             {#each row.cards as entry (entry.id)}
-              <li>
+              {@const own = yours(entry)}
+              <li class:missing={owned !== null && own === null}>
                 <button
                   type="button"
                   class="tile"
@@ -204,6 +244,16 @@
                     <img src={entry.card.art.tile} alt="" loading="lazy" width="256" height="256" />
                   {:else}
                     <span class="placeholder">{entry.rarity}</span>
+                  {/if}
+                  {#if own !== null}
+                    <span class="dots" aria-hidden="true">
+                      {#each LIMIT_BREAKS.slice(1) as lb (lb)}
+                        <i class:on={own >= lb}></i>
+                      {/each}
+                    </span>
+                    <span class="yours" aria-hidden="true">
+                      <TierLetter tier={entry.byLimitBreak[own]!.tier} />
+                    </span>
                   {/if}
                   <span class="name" aria-hidden="true">{entry.card.character}</span>
                 </button>
@@ -233,7 +283,8 @@
   <TierCardDialog
     entry={selected}
     {pool}
-    {limitBreak}
+    limitBreak={focus(selected)}
+    yours={yours(selected)}
     typeCount={rankedOfType}
     onclose={() => (selected = null)}
   />
@@ -243,8 +294,10 @@
   {@const entry = hover.entry}
   {@const gains = copyGains(entry)}
   {@const biggest = biggestGain(entry)}
-  {@const now = entry.byLimitBreak[limitBreak]!}
-  {@const next = entry.byLimitBreak[limitBreak + 1]}
+  {@const cur = focus(entry)}
+  {@const own = yours(entry)}
+  {@const now = entry.byLimitBreak[cur]!}
+  {@const next = entry.byLimitBreak[cur + 1]}
   <div
     class="hint"
     aria-hidden="true"
@@ -255,8 +308,8 @@
     <span class="muted">{entry.rarity}</span>
     <div class="strip">
       {#each entry.byLimitBreak as at, lb (lb)}
-        <div class:cur={lb === limitBreak}>
-          <small>{lbLabel(lb)}</small>
+        <div class:cur={lb === cur}>
+          <small>{lb === own ? t('deck.tiers.mine.yoursShort') : lbLabel(lb)}</small>
           <TierLetter tier={at.tier} />
           <b>{formatScore(at.score)}</b>
           <em class:big={lb === biggest}>
@@ -270,7 +323,7 @@
     <p>
       {#if next}
         {t('deck.tiers.oneMore', {
-          gain: `${gains[limitBreak + 1]! < 0 ? '−' : '+'}${formatScore(Math.abs(gains[limitBreak + 1]!))}`,
+          gain: `${gains[cur + 1]! < 0 ? '−' : '+'}${formatScore(Math.abs(gains[cur + 1]!))}`,
         })}
         {#if next.tier === now.tier}
           {t('deck.tiers.stays')} <TierLetter tier={now.tier} />
@@ -394,9 +447,78 @@
     filter: grayscale(1);
   }
 
+  .summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    align-items: center;
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border-radius: 16px;
+  }
+
+  .summary p {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin: 0;
+  }
+
+  .summary p > b:first-child {
+    font-size: 1.15rem;
+  }
+
+  .summary span {
+    color: var(--text-2);
+    font-size: 0.85rem;
+  }
+
+  .summary .path {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+  }
+
   .poster {
     overflow: hidden;
     border-radius: 16px;
+  }
+
+  /* Show my cards: the rest fade, owned ones show their limit break and tier there. */
+  .mine li.missing {
+    opacity: 0.22;
+    filter: grayscale(1);
+  }
+
+  .dots {
+    position: absolute;
+    top: 4px;
+    right: 0;
+    left: 0;
+    display: flex;
+    gap: 2px;
+    justify-content: center;
+  }
+
+  .dots i {
+    width: 7px;
+    height: 7px;
+    background: rgb(0 0 0 / 50%);
+    border: 1px solid #fff;
+    border-radius: 50%;
+  }
+
+  .dots i.on {
+    background: var(--accent);
+  }
+
+  .yours {
+    position: absolute;
+    top: 52px;
+    right: 3px;
+    display: flex;
+    box-shadow: 0 1px 2px var(--glass-shadow);
   }
 
   .row {
@@ -623,6 +745,10 @@
     .tile img,
     .placeholder {
       height: 60px;
+    }
+
+    .yours {
+      top: 36px;
     }
   }
 </style>
