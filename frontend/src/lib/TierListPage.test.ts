@@ -86,11 +86,12 @@ describe('TierListPage', () => {
     render(TierListPage);
     const ss = await screen.findByRole('region', { name: 'Tier SS' });
     const tile = within(ss).getByRole('button', {
-      name: 'Example Star [Made Up Title], SSR: tier SS, score 101',
+      name: 'Example Star [Made Up Title], SSR: tier SS, score 101. New: from the latest banner',
     });
     expect(tile.querySelector('img')?.getAttribute('src')).toBe(
       'https://art.example/tile/30001.webp',
     );
+    expect(tile.querySelector('.flag')).toHaveTextContent('NEW');
     expect(window.location.search).toBe('?type=speed&scenario=1&lb=4');
     expect(screen.getByText(/Speed · MLB · Pretend Finale · game data 1/)).toBeInTheDocument();
 
@@ -103,11 +104,14 @@ describe('TierListPage', () => {
     expect(window.location.search).toBe('?type=speed&scenario=1&lb=0');
 
     await fireEvent.click(screen.getByRole('button', { name: /Wit/ }));
-    expect(
-      within(screen.getByRole('region', { name: 'Tier B' })).getByRole('button', {
-        name: /Sample Runner/,
-      }),
-    ).toBeInTheDocument();
+    // Down from A at LB0 since the last change.
+    const runner = within(screen.getByRole('region', { name: 'Tier B' })).getByRole('button', {
+      name: /Sample Runner/,
+    });
+    expect(runner).toHaveAccessibleName(
+      'Sample Runner [Test Pattern], SR: tier B, score 10. Down 1 tier since the last change',
+    );
+    expect(runner.querySelector('.flag.down')).toHaveTextContent('▼1');
     expect(window.location.search).toBe('?type=wit&scenario=1&lb=0');
   });
 
@@ -202,7 +206,7 @@ describe('TierListPage', () => {
       name: /Example Star/,
     });
     expect(tile).toHaveAccessibleName(
-      'Example Star [Made Up Title], SSR: tier SS, score 101. Yours at LB1: tier S',
+      'Example Star [Made Up Title], SSR: tier SS, score 101. New: from the latest banner. Yours at LB1: tier S',
     );
     expect(tile.querySelectorAll('.dots i.on')).toHaveLength(1);
 

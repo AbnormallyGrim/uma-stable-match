@@ -26,6 +26,8 @@ export interface TierEntry {
   /** 1 for the best of its type at this limit break; equal scores share a rank. */
   rank: number;
   tier: Tier;
+  /** Its tier before the last change of tiers, or `null` if it wasn't ranked then. */
+  previousTier: Tier | null;
 }
 
 /** One card in a scenario's tier list. */
@@ -70,7 +72,13 @@ function entry(value: unknown): TierEntry | null {
   ) {
     return null;
   }
-  return { score: value.score, rank: value.rank, tier: value.tier as Tier };
+  const previous = value.previous_tier as Tier;
+  return {
+    score: value.score,
+    rank: value.rank,
+    tier: value.tier as Tier,
+    previousTier: TIERS.includes(previous) ? previous : null,
+  };
 }
 
 function card(value: unknown): TierCard | null {
@@ -299,4 +307,25 @@ export function myCardsSummary(
       toTier: chase.toTier,
     },
   };
+}
+
+/**
+ * How many tiers the card moved up (positive) or down (negative) at `limitBreak` since the last
+ * change of tiers, or `null` if it wasn't ranked then.
+ */
+export function movement(card: TierCard, limitBreak: number): number | null {
+  const at = card.byLimitBreak[limitBreak]!;
+  return at.previousTier === null ? null : TIERS.indexOf(at.previousTier) - TIERS.indexOf(at.tier);
+}
+
+/**
+ * The cards from the latest banner: those released last. None while every card was released at
+ * once, as before any banner since the first publish.
+ */
+export function newCards(pool: CardPool): Set<number> {
+  const releases = pool.cards.map((c) => c.release).filter((r) => r !== null);
+  if (releases.length === 0) return new Set();
+  const newest = Math.max(...releases);
+  if (releases.every((r) => r === newest)) return new Set();
+  return new Set(pool.cards.filter((c) => c.release === newest).map((c) => c.id));
 }
