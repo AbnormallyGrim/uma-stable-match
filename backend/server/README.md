@@ -416,6 +416,7 @@ All endpoints are under `/api/v1`.
 | `POST` | `/api/v1/feedback` | Sends a message to the team; see [Feedback](#feedback) |
 | `GET` | `/api/v1/clubs/{id}/compare` | The same with up to 5 trainers, each placed on their own; see [Comparing trainers](#comparing-trainers) |
 | `GET` | `/api/v1/deck-planner/current`, `/card-pool/{version}`, `/tier-list/{version}` | The Deck Planner's published data; see [Deck Planner](#deck-planner) |
+| `GET`, `PUT`, `DELETE` | `/api/v1/deck-planner/collection` | The signed-in player's saved collection; see [Saved collections](#saved-collections) |
 | `POST` | `/api/v1/deck` | A deck for a player's setup; see [Deck requests](#deck-requests) |
 | `GET` | `/api/v1/cms` | The CMs a deck can aim at; see [Deck requests](#deck-requests) |
 
@@ -797,6 +798,24 @@ fly secrets set DECK_PLANNER_PUBLISH_TOKEN=$(openssl rand -hex 32)
 ```
 
 Locally, use `PRIVATE_ADDR=127.0.0.1:9465`.
+
+### Saved collections
+
+A player signed in with Discord can save their collection (owned support cards and outfits) so it follows them across devices. Parents, trained umas and setups are never saved; they stay in the browser.
+
+Needs `ENABLE_DECK_PLANNER=true`, `DATA_SERVICE_URL` and Discord sign-in (with `REDIS_KEY_SECRET`); without them the path answers `404`.
+
+| Method | Path | Response |
+|---|---|---|
+| `GET` | `/api/v1/deck-planner/collection` | `200 {"collection":{...},"updated_ms":<Unix ms>}`, or both `null` when nothing is saved |
+| `PUT` | `/api/v1/deck-planner/collection` | Saves the body, replacing what was saved. `200 {"updated_ms":<Unix ms>}` |
+| `DELETE` | `/api/v1/deck-planner/collection` | Deletes it. `204`, whether or not one was saved |
+
+- **The body** is a deck request's `collection`: `{"cards":[{"id","limit_break","level"}],"outfits":[{"id","stars"}]}`, nothing else, up to 256 KB, sent as `application/json` (otherwise `415`). That content type means another site's request needs a CORS preflight, which it won't pass.
+- **Checked against the current card pool**, with the same rules as a deck request: known cards and outfits, each once, limit break 0 to 4, level 1 to the card's highest at that limit break, stars from the outfit's starting stars to 5. Any entry that breaks one gives `422` with `"code": "invalid_collection"` and every problem as `{"kind","id"}` (`unknown-card`, `repeated-card`, `bad-limit-break`, `bad-level`, `unknown-outfit`, `repeated-outfit`, `bad-stars`), and nothing is saved. Until a card pool with `max_level` and `default_stars` is loaded, a save answers `503` with `"code": "not_loaded"`.
+- **Keyed by a hash.** The data service (`GetDeckCollection`, `PutDeckCollection`, `DeleteDeckCollection` in `proto/serve.proto`) keeps each collection under a keyed hash of the Discord ID (HMAC-SHA256 with `REDIS_KEY_SECRET`), never the ID. Changing that secret orphans every saved collection.
+- **Deleted with the account.** `DELETE /api/v1/auth/account` deletes it too; if the data service doesn't answer, the account isn't deleted and the player stays signed in to try again.
+- `401` with `"code": "signed_out"` without a session, `503` when the session or the data service can't be checked (5 seconds each), `429` past the usual request limit. Every answer has `Cache-Control: private, no-store`.
 
 ### Deck requests
 

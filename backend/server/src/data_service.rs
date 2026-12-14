@@ -14,6 +14,7 @@ use tonic::{Request, Status};
 use uma_stable_match_scoring::{Club, JoinStyle, MemberSnapshot};
 use uma_stable_match_umamoe_client::Circle;
 
+use crate::deck_collection::{CollectionStore, Saved, Unavailable};
 use crate::deck_planner::{Part, Published, PublishedStore, StoreError};
 use crate::details::StoredClub;
 use crate::pool::Period;
@@ -34,6 +35,7 @@ const OP_TIMEOUT: Duration = Duration::from_millis(500);
 const SCAN_TIMEOUT: Duration = Duration::from_secs(5);
 // The Deck Planner's published data is up to 16 MB of JSON.
 const DECK_PLANNER_TIMEOUT: Duration = Duration::from_secs(10);
+const COLLECTION_TIMEOUT: Duration = Duration::from_secs(5);
 const DECK_PLANNER_MAX_BYTES: usize = 32 * 1024 * 1024;
 // After a failure, calls go straight to Redis for this long.
 const BACKOFF: Duration = Duration::from_secs(30);
@@ -148,6 +150,11 @@ impl DataService {
             .max_decoding_message_size(DECK_PLANNER_MAX_BYTES)
             .max_encoding_message_size(DECK_PLANNER_MAX_BYTES);
         Ok(service)
+    }
+
+    /// A client for saved Deck Planner collections, up to 256 KB each, which get 5 seconds.
+    pub fn for_collections(config: &DataServiceConfig) -> Result<Self, DataServiceError> {
+        Self::with_timeout(config, COLLECTION_TIMEOUT)
     }
 
     pub(crate) fn with_timeout(
@@ -737,6 +744,87 @@ impl PublishedStore for DataService {
                 }
             }
         })
+    }
+}
+
+// Saved collections are small: the usual timeout, no backoff, and a failure is answered as
+// unavailable.
+impl CollectionStore for DataService {
+    fn get(
+        &self,
+        player: String,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<Saved>, Unavailable>> + Send + '_>,
+    > {
+        Box::pin(async move {
+            let request = proto::DeckCollectionRequest { player };
+            let response = self
+                .collection_call("get_deck_collection", |mut client| async move {
+                    client.get_deck_collection(request).await
+                })
+                .await?;
+            Ok(response.json.map(|json| Saved {
+                json,
+                updated_ms: response.updated_ms,
+            }))
+        })
+    }
+
+    fn put(
+        &self,
+        player: String,
+        json: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<i64, Unavailable>> + Send + '_>>
+    {
+        Box::pin(async move {
+            let request = proto::PutDeckCollectionRequest { player, json };
+            let response = self
+                .collection_call("put_deck_collection", |mut client| async move {
+                    client.put_deck_collection(request).await
+                })
+                .await?;
+            Ok(response.updated_ms)
+        })
+    }
+
+    fn delete(
+        &self,
+        player: String,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool, Unavailable>> + Send + '_>>
+    {
+        Box::pin(async move {
+            let request = proto::DeckCollectionRequest { player };
+            let response = self
+                .collection_call("delete_deck_collection", |mut client| async move {
+                    client.delete_deck_collection(request).await
+                })
+                .await?;
+            Ok(response.deleted)
+        })
+    }
+}
+
+impl DataService {
+    async fn collection_call<T, F>(
+        &self,
+        call: &'static str,
+        send: impl FnOnce(ServeClient<InterceptedService<Channel, AddToken>>) -> F,
+    ) -> Result<T, Unavailable>
+    where
+        F: std::future::Future<Output = Result<tonic::Response<T>, Status>>,
+    {
+        match tokio::time::timeout(self.timeout, send(self.client.clone())).await {
+            Ok(Ok(response)) => Ok(response.into_inner()),
+            Ok(Err(status)) => {
+                let reason = format!("{:?}", status.code());
+                count_read(call, &reason);
+                Err(Unavailable(reason))
+            }
+            Err(_) => {
+                count_read(call, "timed out");
+                Err(Unavailable("timed out".into()))
+            }
+        }
     }
 }
 

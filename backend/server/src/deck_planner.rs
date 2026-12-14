@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 
 use crate::api_error::ApiError;
 use crate::data_service::DataService;
+use crate::deck_collection::PoolRules;
 
 /// Where the Deck Planner's data is published.
 pub const PUBLISH_PATH: &str = "/api/v1/deck-planner/publish";
@@ -87,7 +88,8 @@ pub(crate) enum StoreError {
     Unavailable(String),
 }
 
-type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send + 'a>>;
+pub(crate) type StoreFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send + 'a>>;
 
 /// Where the published parts are kept: the data service, or a pretend one in tests.
 pub(crate) trait PublishedStore: Send + Sync + 'static {
@@ -102,9 +104,29 @@ struct Latest {
     // Whether the store has answered yet; until then nothing is known.
     loaded: bool,
     parts: [Option<Published>; 2],
+    // What the card pool allows in a saved collection, if it has the fields for it.
+    rules: Option<Arc<PoolRules>>,
 }
 
 impl Latest {
+    fn new(parts: [Option<Published>; 2]) -> Self {
+        let rules = parts[Part::CardPool as usize].as_ref().and_then(|pool| {
+            let rules = PoolRules::from_card_pool(&pool.body);
+            if rules.is_none() {
+                tracing::warn!(
+                    version = pool.version,
+                    "the card pool lacks what saved collections are checked against"
+                );
+            }
+            rules.map(Arc::new)
+        });
+        Self {
+            loaded: true,
+            parts,
+            rules,
+        }
+    }
+
     fn get(&self, part: Part) -> Option<&Published> {
         self.parts[part as usize].as_ref()
     }
@@ -148,10 +170,7 @@ impl DeckPlanner {
         let _publishing = self.publishing.lock().await;
         match self.store.latest().await {
             Ok(parts) => {
-                *self.latest.write().unwrap_or_else(|e| e.into_inner()) = Latest {
-                    loaded: true,
-                    parts,
-                };
+                *self.latest.write().unwrap_or_else(|e| e.into_inner()) = Latest::new(parts);
                 true
             }
             Err(error) => {
@@ -188,6 +207,12 @@ impl DeckPlanner {
             .with_state(self)
     }
 
+    /// What the current card pool allows in a saved collection, or `None` before it's loaded
+    /// or if it lacks the fields for it.
+    pub(crate) fn pool_rules(&self) -> Option<Arc<PoolRules>> {
+        self.latest().rules.clone()
+    }
+
     fn latest(&self) -> std::sync::RwLockReadGuard<'_, Latest> {
         self.latest.read().unwrap_or_else(|e| e.into_inner())
     }
@@ -196,10 +221,7 @@ impl DeckPlanner {
         let _publishing = self.publishing.lock().await;
         let changed = self.store.publish(parts.clone()).await?;
         // Both parts are known now, whether or not loading had finished.
-        *self.latest.write().unwrap_or_else(|e| e.into_inner()) = Latest {
-            loaded: true,
-            parts: parts.map(Some),
-        };
+        *self.latest.write().unwrap_or_else(|e| e.into_inner()) = Latest::new(parts.map(Some));
         Ok(changed)
     }
 }

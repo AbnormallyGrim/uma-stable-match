@@ -59,6 +59,17 @@ service Serve {
   rpc PublishDeckPlanner(PublishDeckPlannerRequest) returns (PublishDeckPlannerResponse);
   // The parts last published. A part that hasn't been published is left out.
   rpc GetDeckPlanner(GetDeckPlannerRequest) returns (DeckPlannerResponse);
+
+  // Deck Planner collections saved by signed-in players, each a JSON object kept by a keyed hash
+  // of the player's Discord ID, never the ID itself.
+
+  // The player's saved collection. `json` is left out when nothing is saved.
+  rpc GetDeckCollection(DeckCollectionRequest) returns (DeckCollectionResponse);
+  // Saves the player's collection, replacing any saved before. INVALID_ARGUMENT for an empty
+  // player or JSON that isn't an object.
+  rpc PutDeckCollection(PutDeckCollectionRequest) returns (PutDeckCollectionResponse);
+  // Deletes the player's saved collection, if there is one.
+  rpc DeleteDeckCollection(DeckCollectionRequest) returns (DeleteDeckCollectionResponse);
 }
 
 // A game month.
@@ -323,4 +334,32 @@ message GetDeckPlannerRequest {}
 message DeckPlannerResponse {
   DeckPlannerPart card_pool = 1;
   DeckPlannerPart tier_list = 2;
+}
+
+// A player, by the keyed hash of their Discord ID.
+message DeckCollectionRequest {
+  string player = 1;
+}
+
+message DeckCollectionResponse {
+  // The saved collection, a JSON object; left out when nothing is saved.
+  optional string json = 1;
+  // When it was saved, in Unix milliseconds; 0 when nothing is saved.
+  int64 updated_ms = 2;
+}
+
+message PutDeckCollectionRequest {
+  string player = 1;
+  // A JSON object.
+  string json = 2;
+}
+
+message PutDeckCollectionResponse {
+  // When it was saved, in Unix milliseconds.
+  int64 updated_ms = 1;
+}
+
+message DeleteDeckCollectionResponse {
+  // Whether a saved collection was deleted.
+  bool deleted = 1;
 }

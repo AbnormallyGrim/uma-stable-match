@@ -19,6 +19,7 @@ use crate::applications::Applications;
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::data_service::{DataService, DataServiceError};
+use crate::deck_collection::DeckCollections;
 use crate::deck_planner::DeckPlanner;
 use crate::deck_service::DeckService;
 use crate::details::{ClubDetails, DetailConfig, SharedPool};
@@ -218,6 +219,8 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
                 .ok();
         });
     }
+    let planner = deck_planner(config)?;
+    let collections = deck_collections(config, planner.as_ref())?;
     let (discord_routes, applications, bot) = match &config.discord {
         Some(discord) => {
             // Without Redis, the data service keeps the bot's data (the config checks `TABLES`).
@@ -293,6 +296,11 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
                 .with_trainer_links(trainers)
                 .with_sessions(sessions)
                 .with_applications(applying);
+            // Deleting an account deletes the saved collection too.
+            let discord = match &collections {
+                Some(collections) => discord.with_account_data(collections.account_data()),
+                None => discord,
+            };
             // Keeps the bot showing as online.
             let gateway = discord.clone();
             let bot = discord.clone();
@@ -316,15 +324,15 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
             let feedback = Feedback::new(webhooks.clone(), FeedbackLimits::default());
             let mut feedback = feedback_router(state.clone(), feedback);
             // Signed-in senders are named in the message.
-            if let Some(bot) = bot {
-                feedback = feedback.layer(axum::Extension(bot));
+            if let Some(bot) = &bot {
+                feedback = feedback.layer(axum::Extension(bot.clone()));
             }
             tracing::info!("taking feedback");
             discord_routes.merge(feedback)
         }
         None => discord_routes,
     };
-    let routes = match deck_planner(config)? {
+    let routes = match planner {
         Some(planner) => {
             tokio::spawn(planner.clone().load_until_answered(DECK_PLANNER_LOAD_RETRY));
             if let Some(addr) = config.private_addr {
@@ -333,6 +341,14 @@ pub async fn run(config: &Config, source: impl Into<Source>) -> Result<(), RunEr
             routes.merge(planner.router())
         }
         None => routes,
+    };
+    // Saving a collection needs Discord sign-in.
+    let routes = match (collections, &bot) {
+        (Some(collections), Some(bot)) => {
+            tracing::info!("saving signed-in players' Deck Planner collections");
+            routes.merge(collections.router(bot.clone(), state.clone()))
+        }
+        _ => routes,
     };
     let routes = match deck_service(config) {
         Some(service) => routes.merge(service.router(state.clone())),
@@ -411,6 +427,27 @@ fn deck_planner(config: &Config) -> Result<Option<DeckPlanner>, RunError> {
     Ok(Some(DeckPlanner::new(
         DataService::for_deck_planner(data)?,
         token,
+    )))
+}
+
+/// Saved collections, when the Deck Planner is on with a data service and Discord sign-in, which
+/// keys them by a hash made with `REDIS_KEY_SECRET`.
+fn deck_collections(
+    config: &Config,
+    planner: Option<&DeckPlanner>,
+) -> Result<Option<DeckCollections>, RunError> {
+    let (Some(planner), Some(data), Some(_), Some(secret)) = (
+        planner,
+        &config.data_service,
+        &config.discord,
+        &config.redis_key_secret,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(DeckCollections::new(
+        DataService::for_collections(data)?,
+        secret.clone(),
+        planner.clone(),
     )))
 }
 
@@ -497,6 +534,36 @@ mod tests {
         assert!(deck_planner(&no_data).unwrap().is_none());
         let on = config(&[("ENABLE_DECK_PLANNER", "true"), DATA[0], DATA[1]]);
         assert!(deck_planner(&on).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn collections_are_saved_only_with_the_deck_planner_and_discord_sign_in() {
+        const DISCORD: [(&str, &str); 7] = [
+            ("REDIS_KEY_SECRET", "made-up-redis-key-secret-of-32-chars"),
+            ("DISCORD_APP_ID", "1000"),
+            (
+                "DISCORD_PUBLIC_KEY",
+                "5866666666666666666666666666666666666666666666666666666666666666",
+            ),
+            ("DISCORD_BOT_TOKEN", "made-up-bot-token"),
+            ("DISCORD_CLIENT_SECRET", "made-up-client-secret"),
+            ("TOKEN_SIGNING_KEY", "made-up-signing-key-of-32-chars!"),
+            ("PUBLIC_URL", "https://example.test"),
+        ];
+        let with = |extra: &[(&'static str, &'static str)]| {
+            let mut settings = vec![DATA[0], DATA[1], ("TABLES", "clubs,discord,scans")];
+            settings.extend_from_slice(extra);
+            config(&settings)
+        };
+        let collections = |config: &Config| {
+            let planner = deck_planner(config).unwrap();
+            deck_collections(config, planner.as_ref()).unwrap()
+        };
+        assert!(collections(&with(&DISCORD)).is_none());
+        assert!(collections(&with(&[("ENABLE_DECK_PLANNER", "true")])).is_none());
+        let mut on = DISCORD.to_vec();
+        on.push(("ENABLE_DECK_PLANNER", "true"));
+        assert!(collections(&with(&on)).is_some());
     }
 
     #[test]
