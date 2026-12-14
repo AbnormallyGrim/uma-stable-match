@@ -1,10 +1,12 @@
 /**
  * Reads the files UmaDump saves, in the browser. Only the fields listed in the frontend README are
- * read; everything else in the files (player ID, dates, race results, memo) is ignored and never
+ * read; everything else in the files (player IDs, race results, titles, memo) is ignored and never
  * kept.
  */
 
+import type { Aptitude, Grade, RunningStyle, Stat } from './card-pool';
 import type { OwnedCard, OwnedOutfit } from './collection';
+import type { Ancestor, Veteran, VeteranParent } from './veterans';
 
 /** The UmaDump files the import reads. */
 export const UMADUMP_FILES = [
@@ -18,19 +20,6 @@ export type UmaDumpFile = (typeof UMADUMP_FILES)[number];
 
 /** Where to get UmaDump. */
 export const UMADUMP_URL = 'https://werseter.github.io/umadump/';
-
-/** One uma in a lineage: its outfit and its sparks, each spark ID with its star count. */
-export interface Ancestor {
-  outfit_id: number;
-  sparks: number[];
-}
-
-/** A trained uma the player can pick as a parent, with its own parents. */
-export interface TrainedUma {
-  /** Its ID in the player's list. */
-  id: number;
-  lineage: { parent: Ancestor; grandparents: Ancestor[] };
-}
 
 /** A file that couldn't be read. */
 export class UmaDumpError extends Error {
@@ -107,25 +96,114 @@ function sparks(value: unknown): number[] {
     .filter((id): id is number => isInt(id) && id !== 0);
 }
 
+/** UmaDump's aptitude fields, by the aptitude each holds (1 is G … 8 is S). */
+const APTITUDE_FIELDS: Record<Aptitude, string> = {
+  turf: 'proper_ground_turf',
+  dirt: 'proper_ground_dirt',
+  short: 'proper_distance_short',
+  mile: 'proper_distance_mile',
+  medium: 'proper_distance_middle',
+  long: 'proper_distance_long',
+  front: 'proper_running_style_nige',
+  pace: 'proper_running_style_senko',
+  late: 'proper_running_style_sashi',
+  end: 'proper_running_style_oikomi',
+};
+const GRADES_FROM_G: Grade[] = ['G', 'F', 'E', 'D', 'C', 'B', 'A', 'S'];
+
+/** UmaDump's stat fields, by stat. */
+const STAT_FIELDS: Record<Stat, string> = {
+  speed: 'speed',
+  stamina: 'stamina',
+  power: 'power',
+  guts: 'guts',
+  wit: 'wiz',
+};
+
+/** UmaDump's whole-number fields a veteran needs, past her IDs. */
+const VETERAN_FIELDS = [
+  'rarity',
+  'talent_level',
+  'rank',
+  'rank_score',
+  'scenario_id',
+  'running_style',
+  'fans',
+  'wins',
+  ...Object.values(STAT_FIELDS),
+  ...Object.values(APTITUDE_FIELDS),
+];
+
+/** Her parents (slots 10 and 20) with theirs (11 and 12 under 10, 21 and 22 under 20). */
+function parents(value: unknown): VeteranParent[] {
+  const slots = new Map<number, Ancestor>();
+  for (const slot of Array.isArray(value) ? value.filter(isRow) : []) {
+    if (isInt(slot.position_id) && isInt(slot.card_id) && slot.card_id !== 0) {
+      slots.set(slot.position_id, {
+        outfitId: slot.card_id,
+        sparks: sparks(slot.factor_info_array),
+      });
+    }
+  }
+  return [10, 20].flatMap((at) => {
+    const parent = slots.get(at);
+    if (!parent) return [];
+    const grandparents = [at + 1, at + 2].flatMap((g) => slots.get(g) ?? []);
+    return [{ ...parent, grandparents }];
+  });
+}
+
+const STYLES_FROM_1: RunningStyle[] = ['front', 'pace', 'late', 'end'];
+const TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+const list = (value: unknown): Row[] => (Array.isArray(value) ? value.filter(isRow) : []);
+
 /**
- * `trained_chara_data.json`: each trained uma with its sparks, and its own parents in slot order
- * (`position_id` 10, then 20). A parent with `card_id` 0 is an empty slot.
+ * `trained_chara_data.json`: each veteran, keeping only what the Veterans tab shows. Race
+ * results, titles, epithets, memos and player IDs are dropped here, before anything is stored.
  */
-export function readTrained(json: string): TrainedUma[] {
-  return rows('trained_chara_data.json', json, ['trained_chara_id', 'card_id']).map((row) => {
-    const parents = (Array.isArray(row.succession_chara_array) ? row.succession_chara_array : [])
-      .filter(isRow)
-      .filter((p) => isInt(p.card_id) && p.card_id !== 0 && isInt(p.position_id))
-      .sort((a, b) => (a.position_id as number) - (b.position_id as number));
+export function readVeterans(json: string): Veteran[] {
+  const file = 'trained_chara_data.json';
+  return rows(file, json, ['trained_chara_id', 'card_id']).map((row) => {
+    if (!VETERAN_FIELDS.every((f) => isInt(row[f]))) {
+      throw new UmaDumpError(file, 'incomplete');
+    }
+    const int = (field: string) => row[field] as number;
+    const grade = (field: string) =>
+      GRADES_FROM_G[Math.min(Math.max(int(field), 1), GRADES_FROM_G.length) - 1]!;
+    const time = row.register_time;
     return {
-      id: row.trained_chara_id as number,
-      lineage: {
-        parent: { outfit_id: row.card_id as number, sparks: sparks(row.factor_info_array) },
-        grandparents: parents.map((p) => ({
-          outfit_id: p.card_id as number,
-          sparks: sparks(p.factor_info_array),
+      id: int('trained_chara_id'),
+      outfitId: int('card_id'),
+      stars: int('rarity'),
+      awakening: int('talent_level'),
+      stats: Object.fromEntries(
+        Object.entries(STAT_FIELDS).map(([stat, field]) => [stat, int(field)]),
+      ) as Record<Stat, number>,
+      aptitudes: Object.fromEntries(
+        Object.entries(APTITUDE_FIELDS).map(([key, field]) => [key, grade(field)]),
+      ) as Record<Aptitude, Grade>,
+      runningStyle: STYLES_FROM_1[int('running_style') - 1] ?? null,
+      rank: int('rank'),
+      rankScore: int('rank_score'),
+      scenarioId: int('scenario_id'),
+      fans: int('fans'),
+      wins: int('wins'),
+      trainedAt: typeof time === 'string' && TIME.test(time) ? time : '',
+      locked: row.is_locked === 1,
+      skills: list(row.skill_array).flatMap((s) =>
+        isInt(s.skill_id) && s.skill_id !== 0
+          ? [{ id: s.skill_id, level: isInt(s.level) ? s.level : 1 }]
+          : [],
+      ),
+      deck: list(row.support_card_list)
+        .filter((c) => isInt(c.support_card_id) && c.support_card_id !== 0)
+        .sort((a, b) => (isInt(a.position) && isInt(b.position) ? a.position - b.position : 0))
+        .map((c) => ({
+          id: c.support_card_id as number,
+          limitBreak: isInt(c.limit_break_count) ? c.limit_break_count : 0,
         })),
-      },
+      sparks: sparks(row.factor_info_array),
+      parents: parents(row.succession_chara_array),
     };
   });
 }
@@ -160,26 +238,4 @@ export function chooseFile(tab: CollectionTab, names: string[]): FileChoice {
   const name = names[0]!;
   const other = (Object.keys(TAB_FILES) as CollectionTab[]).find((t) => TAB_FILES[t] === name);
   return other ? { kind: 'elsewhere', name, tab: other } : { kind: 'unused', name };
-}
-
-/** Where trained umas are kept: session storage, dropped when the browser session ends. */
-export const TRAINED_KEY = 'uma-stable-match:deck-trained';
-
-/** Keeps the trained umas for this browser session only. */
-export function saveTrained(storage: Storage | undefined, trained: TrainedUma[]): void {
-  try {
-    storage?.setItem(TRAINED_KEY, JSON.stringify(trained));
-  } catch {
-    // Without storage, the setup page asks for the file again.
-  }
-}
-
-/** The trained umas kept this session, or none. */
-export function loadTrained(storage: Storage | undefined): TrainedUma[] {
-  try {
-    const saved = JSON.parse(storage?.getItem(TRAINED_KEY) ?? '[]') as unknown;
-    return Array.isArray(saved) ? (saved as TrainedUma[]) : [];
-  } catch {
-    return [];
-  }
 }

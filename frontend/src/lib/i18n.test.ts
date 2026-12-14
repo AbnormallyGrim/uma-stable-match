@@ -102,6 +102,7 @@ const SAMPLE = {
   from: 'LB1',
   to: 'LB2',
   type: 'Speed',
+  stats: 'Speed 1200',
 } as never;
 
 function text(message: unknown): string {

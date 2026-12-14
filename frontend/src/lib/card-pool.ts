@@ -126,6 +126,32 @@ export interface PoolIcons {
   cardType: Record<CardType, string | null>;
 }
 
+/** A skill's kind: white, gold, an outfit's unique skill, or an evolved skill. */
+export type SkillKind = 'white' | 'gold' | 'unique' | 'evolved';
+const SKILL_KINDS: SkillKind[] = ['white', 'gold', 'unique', 'evolved'];
+
+/** What a spark is: blue (`stat`), pink (`aptitude`), green (`unique_skill`), or a white one. */
+export type SparkType =
+  'stat' | 'aptitude' | 'unique_skill' | 'skill' | 'race' | 'scenario' | 'event';
+const SPARK_TYPES: SparkType[] = [
+  'stat',
+  'aptitude',
+  'unique_skill',
+  'skill',
+  'race',
+  'scenario',
+  'event',
+];
+
+/** A spark, by its ID (which includes its star count). */
+export interface PoolSpark {
+  name: string;
+  type: SparkType;
+  stars: number;
+  /** The stat a blue spark or the aptitude a pink spark raises; `null` for the others. */
+  key: Stat | Aptitude | null;
+}
+
 /** The released cards and outfits of one published version. */
 export interface CardPool {
   version: string;
@@ -134,8 +160,14 @@ export interface CardPool {
   icons: PoolIcons;
   /** Effect names by type code. */
   effectTypes: Record<number, EffectType>;
-  /** The trainees' skill names, by skill ID. */
+  /** Every skill's name, by skill ID. */
   skillNames: Record<number, string>;
+  /** Every skill's kind, by skill ID. */
+  skillKinds: Record<number, SkillKind>;
+  /** Every spark, by spark ID. */
+  sparks: Record<number, PoolSpark>;
+  /** Each released scenario's name, by scenario ID. */
+  scenarios: Record<number, string>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -293,6 +325,27 @@ function outfit(value: unknown): PoolOutfit | null {
   };
 }
 
+/** The entries of an object keyed by ID that `read` accepts; anything else is left out. */
+function byId<T>(value: unknown, read: (entry: unknown) => T | null): Record<number, T> {
+  const out: Record<number, T> = {};
+  if (!isRecord(value)) return out;
+  for (const [id, entry] of Object.entries(value)) {
+    const found = read(entry);
+    if (isId(Number(id)) && found !== null) out[Number(id)] = found;
+  }
+  return out;
+}
+
+const KEYS: readonly string[] = [...STATS, ...APTITUDES];
+
+function spark(value: unknown): PoolSpark | null {
+  if (!isRecord(value) || typeof value.name !== 'string' || !isCount(value.stars)) return null;
+  const type = value.type as SparkType;
+  if (!SPARK_TYPES.includes(type)) return null;
+  const key = KEYS.includes(value.key as string) ? (value.key as Stat | Aptitude) : null;
+  return { name: value.name, type, stars: value.stars, key };
+}
+
 function icons(value: unknown): PoolIcons {
   const ui = isRecord(value) ? value : {};
   const rarity = isRecord(ui.rarity) ? ui.rarity : {};
@@ -324,11 +377,13 @@ export function parseCardPool(body: unknown): CardPool {
     outfits: body.outfits.map(outfit).filter((o) => o !== null),
     icons: icons(body.ui),
     effectTypes: effectTypes(body.effect_types),
-    skillNames: Object.fromEntries(
-      Object.entries(isRecord(body.skills) ? body.skills : {}).flatMap(([id, name]) =>
-        isId(Number(id)) && typeof name === 'string' ? [[Number(id), name]] : [],
-      ),
+    skillNames: byId(body.skills, (name) => (typeof name === 'string' ? name : null)),
+    // Pools published before veterans were shown have no kinds, sparks or scenarios.
+    skillKinds: byId(body.skill_kinds, (kind) =>
+      SKILL_KINDS.includes(kind as SkillKind) ? (kind as SkillKind) : null,
     ),
+    sparks: byId(body.sparks, spark),
+    scenarios: byId(body.scenarios, (name) => (typeof name === 'string' ? name : null)),
   };
 }
 

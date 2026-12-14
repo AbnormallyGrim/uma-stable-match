@@ -47,6 +47,16 @@ describe('parseCardPool', () => {
     expect(parseCardPool({ ...rawCardPool, ui: undefined }).icons.cardType.wit).toBeNull();
   });
 
+  it('loads an older pool with no skill kinds, sparks or scenarios', () => {
+    const { skill_kinds, sparks, scenarios, ...older } = rawCardPool;
+    expect([skill_kinds, sparks, scenarios].every(Boolean)).toBe(true);
+    const pool = parseCardPool(older);
+    expect(pool.skillKinds).toEqual({});
+    expect(pool.sparks).toEqual({});
+    expect(pool.scenarios).toEqual({});
+    expect(pool.cards).toHaveLength(2);
+  });
+
   it('refuses a body that is not a card pool', () => {
     expect(() => parseCardPool({ cards: [] })).toThrow();
     expect(() => parseCardPool(null)).toThrow();

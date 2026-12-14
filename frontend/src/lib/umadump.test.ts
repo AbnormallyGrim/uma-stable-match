@@ -2,15 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import {
-  loadTrained,
-  readCards,
-  readOutfits,
-  readTrained,
-  chooseFile,
-  saveTrained,
-  UmaDumpError,
-} from './umadump';
+import { veteranRow } from './deck-test-data';
+import { chooseFile, readCards, readOutfits, readVeterans, UmaDumpError } from './umadump';
 
 const supportCards = JSON.stringify([
   {
@@ -27,24 +20,7 @@ const outfits = JSON.stringify([
   { card_id: 100101, rarity: 4, talent_level: 1, create_time: '2026-01-01 00:00:00' },
 ]);
 
-const trained = JSON.stringify([
-  {
-    viewer_id: 0,
-    trained_chara_id: 7,
-    card_id: 100101,
-    memo: 'made up',
-    factor_info_array: [{ factor_id: 103 }, { factor_id: 0 }, { factor_id: 2000101 }],
-    succession_chara_array: [
-      { position_id: 20, card_id: 100801, factor_info_array: [{ factor_id: 301 }] },
-      { position_id: 10, card_id: 100901, factor_info_array: [{ factor_id: 202 }] },
-    ],
-  },
-  {
-    trained_chara_id: 8,
-    card_id: 100201,
-    succession_chara_array: [{ position_id: 10, card_id: 0, factor_info_array: [] }],
-  },
-]);
+const trained = JSON.stringify([veteranRow()]);
 
 describe('UmaDump files', () => {
   it('reads owned cards with their limit break and level', () => {
@@ -58,26 +34,62 @@ describe('UmaDump files', () => {
     expect(readOutfits(outfits)).toEqual([{ id: 100101, stars: 4 }]);
   });
 
-  it('reads trained umas with their parents in slot order, skipping empty slots', () => {
-    expect(readTrained(trained)).toEqual([
+  it('reads veterans with their parents and grandparents by slot, skipping empty ones', () => {
+    expect(readVeterans(trained)).toEqual([
       {
         id: 7,
-        lineage: {
-          parent: { outfit_id: 100101, sparks: [103, 2000101] },
-          grandparents: [
-            { outfit_id: 100901, sparks: [202] },
-            { outfit_id: 100801, sparks: [301] },
-          ],
+        outfitId: 100101,
+        stars: 4,
+        awakening: 3,
+        stats: { speed: 1241, stamina: 700, power: 900, guts: 400, wit: 1332 },
+        aptitudes: {
+          turf: 'S',
+          dirt: 'G',
+          short: 'F',
+          mile: 'C',
+          medium: 'A',
+          long: 'B',
+          front: 'G',
+          pace: 'A',
+          late: 'B',
+          end: 'C',
         },
+        runningStyle: 'pace',
+        rank: 20,
+        rankScore: 15000,
+        scenarioId: 4,
+        fans: 123000,
+        wins: 12,
+        trainedAt: '2026-01-02 03:04:05',
+        locked: true,
+        skills: [
+          { id: 200011, level: 1 },
+          { id: 100011, level: 4 },
+        ],
+        deck: [
+          { id: 30001, limitBreak: 4 },
+          { id: 20001, limitBreak: 2 },
+        ],
+        sparks: [103, 1102],
+        parents: [
+          { outfitId: 100901, sparks: [202], grandparents: [{ outfitId: 100201, sparks: [] }] },
+          { outfitId: 100801, sparks: [301], grandparents: [{ outfitId: 100101, sparks: [201] }] },
+        ],
       },
-      { id: 8, lineage: { parent: { outfit_id: 100201, sparks: [] }, grandparents: [] } },
     ]);
   });
 
-  it('keeps nothing but the fields it reads', () => {
-    const read = JSON.stringify(readTrained(trained));
-    expect(read).not.toContain('memo');
-    expect(read).not.toContain('viewer_id');
+  it('keeps nothing but the fields the tab shows', () => {
+    const read = JSON.stringify(readVeterans(trained));
+    for (const dropped of ['memo', 'viewer', 'nickname', 'saddle', 'race_result', 'exp', '98765']) {
+      expect(read).not.toContain(dropped);
+    }
+  });
+
+  it('turns away a veteran missing a field it needs', () => {
+    const short: Record<string, unknown> = veteranRow();
+    delete short.rank_score;
+    expect(() => readVeterans(JSON.stringify([short]))).toThrow(UmaDumpError);
   });
 
   it('says why a file can’t be read', () => {
@@ -119,14 +131,5 @@ describe('chooseFile', () => {
 
   it('turns away several files when none is the tab’s', () => {
     expect(chooseFile('veterans', ['card_data.json', 'event_data.json'])).toEqual({ kind: 'none' });
-  });
-});
-
-describe('trained umas', () => {
-  it('are kept in the session storage given', () => {
-    const umas = readTrained(trained);
-    saveTrained(sessionStorage, umas);
-    expect(loadTrained(sessionStorage)).toEqual(umas);
-    expect(loadTrained(undefined)).toEqual([]);
   });
 });
