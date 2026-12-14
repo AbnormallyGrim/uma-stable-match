@@ -1100,6 +1100,16 @@ export const en = {
     tier: string;
     score: string;
   }) => `${name}, ${rarity}: tier ${tier}, score ${score}`,
+  'deck.tiers.mine': 'Show my cards',
+  'deck.tiers.mine.owned': ({ n, type }: { n: number; type: string }) =>
+    `of ${n} ${type} cards owned`,
+  'deck.tiers.mine.good': 'are A or better at your limit break',
+  'deck.tiers.mine.chase': 'Best duplicate to chase:',
+  'deck.tiers.mine.noChase': 'none, more copies won’t raise a tier',
+  'deck.tiers.mine.yours': ({ lb, tier }: { lb: string; tier: string }) =>
+    `Yours at ${lb}: tier ${tier}`,
+  'deck.tiers.mine.yoursShort': 'Yours',
+  'deck.tiers.mine.notOwned': 'Not owned',
   'deck.tiers.gameData': ({ version }: { version: number }) => `game data ${version}`,
   'deck.tiers.oneMore': ({ gain }: { gain: string }) => `One more copy: ${gain} score,`,
   'deck.tiers.stays': 'stays',

@@ -3,6 +3,7 @@
   A tier list card in a dialog, laid out like the collection's card dialog: the framed card beside
   its rarity, type, tier at each limit break and unique effect, then a table with a column per
   limit break: score, the gain from that copy, rank within the type, then the effects behind them.
+  With the player's cards shown, their own limit break is the one viewed, marked "Yours".
 -->
 
 <script lang="ts">
@@ -18,12 +19,14 @@
     pool: CardPool;
     /** The limit break being viewed, highlighted. */
     limitBreak: number;
+    /** The player's limit break of the card, while showing their cards. */
+    yours?: number | null;
     /** How many cards of its type the scenario ranks. */
     typeCount: number;
     onclose: () => void;
   }
 
-  let { entry, pool, limitBreak, typeCount, onclose }: Props = $props();
+  let { entry, pool, limitBreak, yours = null, typeCount, onclose }: Props = $props();
 
   const LIMIT_BREAKS = Array.from({ length: MAX_LIMIT_BREAK + 1 }, (_, i) => i);
   const lbLabel = (lb: number) =>
@@ -91,7 +94,10 @@
         <tr>
           <th scope="col">{t('deck.dialog.effect')}</th>
           {#each LIMIT_BREAKS as lb (lb)}
-            <th scope="col" class:viewed={lb === limitBreak}>{lbLabel(lb)}</th>
+            <th scope="col" class:viewed={lb === limitBreak}>
+              {lbLabel(lb)}
+              {#if lb === yours}<span class="you">{t('deck.tiers.mine.yoursShort')}</span>{/if}
+            </th>
           {/each}
         </tr>
       </thead>
@@ -261,6 +267,12 @@
     letter-spacing: 0.05em;
     text-transform: uppercase;
     border-top: 0;
+  }
+
+  .you {
+    display: block;
+    color: var(--accent);
+    font-size: 0.65rem;
   }
 
   th:first-child {

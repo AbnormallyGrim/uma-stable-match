@@ -5,6 +5,8 @@ import {
   biggestGain,
   copyGains,
   fetchTierList,
+  myCardsSummary,
+  ownedLimitBreaks,
   parseTierList,
   rankedCards,
   readTierView,
@@ -165,5 +167,46 @@ describe('tier view in the address', () => {
     expect(readTierView(tierViewQuery(view))).toEqual(view);
     expect(readTierView('?type=mystery&scenario=-1&lb=7')).toEqual({});
     expect(readTierView('')).toEqual({});
+  });
+});
+
+describe('Show my cards', () => {
+  const cards = rankedCards(parseTierList(rawTierList).scenarios[0]!, cardPool);
+
+  it('counts owned cards, those at A or better, and the duplicate to chase', () => {
+    const owned = ownedLimitBreaks({
+      cards: [
+        { id: 30001, limit_break: 0, level: 30 },
+        { id: 20001, limit_break: 4, level: 45 },
+      ],
+      outfits: [],
+    });
+    expect(myCardsSummary(cards, 'speed', ['SSR', 'SR', 'R'], owned)).toEqual({
+      shown: 1,
+      owned: 1,
+      good: 1,
+      chase: { entry: cards[0], from: 0, fromTier: 'A', toTier: 'SS' },
+    });
+    // B at every limit break: owned, not good, and nothing to chase.
+    expect(myCardsSummary(cards, 'wit', ['SSR', 'SR', 'R'], owned)).toEqual({
+      shown: 1,
+      owned: 1,
+      good: 0,
+      chase: null,
+    });
+  });
+
+  it('chases nothing at MLB and counts only the rarities shown', () => {
+    const atMlb = ownedLimitBreaks({
+      cards: [{ id: 30001, limit_break: 4, level: 50 }],
+      outfits: [],
+    });
+    expect(myCardsSummary(cards, 'speed', ['SSR'], atMlb).chase).toBeNull();
+    expect(myCardsSummary(cards, 'speed', ['SR'], atMlb)).toEqual({
+      shown: 0,
+      owned: 0,
+      good: 0,
+      chase: null,
+    });
   });
 });

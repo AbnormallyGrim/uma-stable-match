@@ -4,6 +4,7 @@
  */
 
 import { ApiError, getJson, type RequestOptions } from './api';
+import type { Collection } from './collection';
 import {
   CARD_TYPES,
   MAX_LIMIT_BREAK,
@@ -229,3 +230,73 @@ export function biggestGain(card: TierCard): number | null {
 
 /** A score as the page shows it: whole points. */
 export const formatScore = (score: number): string => Math.round(score).toLocaleString();
+
+/** Each owned card's limit break, by card ID. */
+export const ownedLimitBreaks = (collection: Collection): Map<number, number> =>
+  new Map(collection.cards.map((c) => [c.id, c.limit_break]));
+
+/** Tiers that count as good: A or better. */
+const GOOD_TIERS: readonly Tier[] = ['SS', 'S', 'A'];
+
+/** The owned card whose copies to MLB would raise its tier the most. */
+export interface Chase {
+  entry: RankedCard;
+  /** The player's limit break, and the card's tier there. */
+  from: number;
+  fromTier: Tier;
+  /** The tier at MLB. */
+  toTier: Tier;
+}
+
+/** What "Show my cards" sums up for the cards on the poster. */
+export interface MyCardsSummary {
+  /** Cards on the poster, and how many of them are owned. */
+  shown: number;
+  owned: number;
+  /** Owned cards at A or better at the player's limit break. */
+  good: number;
+  chase: Chase | null;
+}
+
+/**
+ * The summary for `type` and `rarities`. The duplicate to chase is the owned card below MLB whose
+ * tier rises the most by MLB, then the one whose score rises the most; `null` if none rises.
+ */
+export function myCardsSummary(
+  cards: RankedCard[],
+  type: CardType,
+  rarities: readonly Rarity[],
+  owned: ReadonlyMap<number, number>,
+): MyCardsSummary {
+  const shown = cards.filter((c) => c.type === type && rarities.includes(c.rarity));
+  let good = 0;
+  let ownedCount = 0;
+  let chase: (Chase & { jump: number; gain: number }) | null = null;
+  for (const entry of shown) {
+    const from = owned.get(entry.id);
+    if (from === undefined) continue;
+    ownedCount += 1;
+    const at = entry.byLimitBreak[from]!;
+    if (GOOD_TIERS.includes(at.tier)) good += 1;
+    const top = entry.byLimitBreak[MAX_LIMIT_BREAK]!;
+    const jump = TIERS.indexOf(at.tier) - TIERS.indexOf(top.tier);
+    const gain = top.score - at.score;
+    if (
+      jump > 0 &&
+      (chase === null || jump > chase.jump || (jump === chase.jump && gain > chase.gain))
+    ) {
+      chase = { entry, from, fromTier: at.tier, toTier: top.tier, jump, gain };
+    }
+  }
+  return {
+    shown: shown.length,
+    owned: ownedCount,
+    good,
+    chase: chase && {
+      entry: chase.entry,
+      from: chase.from,
+      fromTier: chase.fromTier,
+      toTier: chase.toTier,
+    },
+  };
+}

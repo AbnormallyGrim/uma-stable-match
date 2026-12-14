@@ -4,16 +4,33 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { account, refreshAccount } from './account.svelte';
+import { COLLECTION_KEY, type Collection } from './collection';
 import { deckPlanner } from './deck-planner.svelte';
 import { rawCardPool, rawTierList } from './deck-test-data';
+import { SAVED_COLLECTION_PATH } from './saved-collection';
 import TierListPage from './TierListPage.svelte';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-function stubServer({ enabled = true, published = true } = {}) {
-  const fetch = vi.fn((path: string) => {
+function stubServer({
+  enabled = true,
+  published = true,
+  saved = undefined as Collection | null | undefined,
+} = {}) {
+  const fetch = vi.fn((path: string, init: RequestInit = {}) => {
     if (path === '/api/v1/features') return Promise.resolve(json({ deck_planner: enabled }));
+    if (path === '/api/v1/auth/session') {
+      return Promise.resolve(
+        saved !== undefined
+          ? json({ discord_id: '100000000000000001' })
+          : json({ error: 'not signed in' }, 401),
+      );
+    }
+    if (path === SAVED_COLLECTION_PATH && saved !== undefined && !init.method) {
+      return Promise.resolve(json({ collection: saved, updated_ms: saved ? 1 : null }));
+    }
     if (path === '/api/v1/deck-planner/current') {
       return Promise.resolve(
         json(
@@ -33,11 +50,21 @@ function stubServer({ enabled = true, published = true } = {}) {
   return fetch;
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
   deckPlanner.enabled = false;
   history.replaceState(null, '', '/');
+  sessionStorage.clear();
+  document.cookie = 'uma_signed_in=; Path=/; Max-Age=0';
+  await refreshAccount();
+  account.known = false;
 });
+
+/** Owns the speed SSR at LB1 (tier S there, SS at MLB) and nothing else. */
+const owned: Collection = {
+  cards: [{ id: 30001, limit_break: 1, level: 35 }],
+  outfits: [],
+};
 
 describe('TierListPage', () => {
   it('shows nothing of the Deck Planner while the server has it off', async () => {
@@ -144,5 +171,61 @@ describe('TierListPage', () => {
     );
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
+  });
+
+  it('has no Show my cards without a collection', async () => {
+    stubServer();
+    render(TierListPage);
+    await screen.findByRole('region', { name: 'Tier SS' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole('button', { name: 'Show my cards' })).toBeNull();
+  });
+
+  it('shows the cards kept for this browser session, at the player’s own limit break', async () => {
+    sessionStorage.setItem(COLLECTION_KEY, JSON.stringify(owned));
+    stubServer();
+    history.replaceState(null, '', '/deck-planner/tiers?type=speed&scenario=1&lb=4');
+    render(TierListPage);
+    const toggle = await screen.findByRole('button', { name: 'Show my cards' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+    const summary = screen.getByRole('status');
+    expect(summary).toHaveTextContent('1 of 1 Speed cards owned');
+    expect(summary).toHaveTextContent('1 are A or better at your limit break');
+    expect(summary).toHaveTextContent(
+      'Best duplicate to chase: Example Star [Made Up Title] S LB1 → SS MLB',
+    );
+
+    const tile = within(screen.getByRole('region', { name: 'Tier SS' })).getByRole('button', {
+      name: /Example Star/,
+    });
+    expect(tile).toHaveAccessibleName(
+      'Example Star [Made Up Title], SSR: tier SS, score 101. Yours at LB1: tier S',
+    );
+    expect(tile.querySelectorAll('.dots i.on')).toHaveLength(1);
+
+    // The dialog opens at the player's LB1, not the MLB being viewed.
+    await fireEvent.click(tile);
+    const dialog = screen.getByRole('dialog', { name: 'Example Star [Made Up Title]' });
+    expect(within(dialog).getByText('Yours').closest('th')).toHaveClass('viewed');
+    expect(within(dialog).getByText(/\+35 score, from Friendship Bonus \+3\./)).toBeInTheDocument();
+
+    // The poster still works the same way with the player's cards hidden again.
+    await fireEvent.keyDown(dialog, { key: 'Escape' });
+    await fireEvent.click(toggle);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('reads a signed-in player’s collection from their account', async () => {
+    const fetch = stubServer({ saved: owned });
+    document.cookie = 'uma_signed_in=1794170000; Path=/';
+    await refreshAccount();
+    render(TierListPage);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Show my cards' }));
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 1 Speed cards owned');
+    // Only read: the tier list never saves the collection.
+    expect(fetch.mock.calls.filter(([, init]) => init?.method)).toEqual([]);
   });
 });
