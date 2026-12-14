@@ -51,6 +51,17 @@
   --tier-c: #7cb342;
   --tier-d: #26a69a;
   --on-tier: #1c1400;
+  /* Veterans' career ranks, U ranks to D and below, with --on-tier text. */
+  --rank-u: #d58cff;
+  --rank-ss: #ffd54f;
+  --rank-s: #ff8a50;
+  --rank-a: #ff7a95;
+  --rank-b: #82b4ff;
+  --rank-low: #b0bec5;
+  /* Spark colours: blue (stat), pink (aptitude), green (unique skill). */
+  --spark-blue: light-dark(#1d62c4, #6fb1ff);
+  --spark-pink: light-dark(#b42a66, #ff8fc0);
+  --spark-green: light-dark(#23722f, #86d68c);
   --radius-sm: 6px;
   --radius: 12px;
   --font: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;

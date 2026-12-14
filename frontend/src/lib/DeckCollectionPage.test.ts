@@ -8,9 +8,9 @@ import { account, refreshAccount } from './account.svelte';
 import { COLLECTION_KEY, loadCollection, saveCollection, type Collection } from './collection';
 import DeckCollectionPage from './DeckCollectionPage.svelte';
 import { deckPlanner } from './deck-planner.svelte';
-import { rawCardPool } from './deck-test-data';
+import { rawCardPool, veteranRow } from './deck-test-data';
 import { SAVED_COLLECTION_PATH } from './saved-collection';
-import { loadTrained } from './umadump';
+import { loadVeterans, OLD_TRAINED_KEY, VETERANS_KEY } from './veterans';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -351,7 +351,7 @@ describe('DeckCollectionPage', () => {
     );
     await fireEvent.change(screen.getByLabelText(/Drop your trained_chara_data\.json/), {
       target: {
-        files: [file('trained_chara_data.json', [{ trained_chara_id: 7, card_id: 100101 }])],
+        files: [file('trained_chara_data.json', [veteranRow()])],
       },
     });
     expect(await screen.findByText('Read 1 veteran.')).toBeInTheDocument();
@@ -360,8 +360,68 @@ describe('DeckCollectionPage', () => {
       cards: [{ id: 30001, limit_break: 4, level: 50 }],
       outfits: [{ id: 100101, stars: 4 }],
     });
-    expect(loadTrained(sessionStorage)).toHaveLength(1);
+    expect(loadVeterans(sessionStorage)).toHaveLength(1);
     expect(sessionStorage.getItem(COLLECTION_KEY)).not.toContain('trained');
+  });
+
+  it('shows veterans as tiles that open her dialog, with filters and Clear', async () => {
+    stubServer();
+    sessionStorage.setItem(OLD_TRAINED_KEY, '[{"id":1}]');
+    render(DeckCollectionPage);
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Veterans' }));
+    expect(sessionStorage.getItem(OLD_TRAINED_KEY)).toBeNull();
+    const second = veteranRow({
+      trained_chara_id: 8,
+      rank: 12,
+      rank_score: 9000,
+      scenario_id: 1,
+      factor_info_array: [{ factor_id: 201 }],
+      skill_array: [],
+    });
+    await fireEvent.change(screen.getByLabelText(/Drop your trained_chara_data\.json/), {
+      target: { files: [file('trained_chara_data.json', [second, veteranRow()])] },
+    });
+    expect(await screen.findByText('Read 2 veterans.')).toBeInTheDocument();
+    const stats = screen.getByText('best rank').closest('dl')!;
+    expect(stats).toHaveTextContent('2 veterans UG1 best rank 1 3★ blue');
+
+    // Best rank score first.
+    const tiles = () =>
+      screen.getAllByRole('button', { name: /Example Star \[Plain Outfit\], rank/ });
+    expect(tiles().map((b) => b.getAttribute('aria-label'))).toEqual([
+      expect.stringContaining('rank UG1: Speed 1241'),
+      expect.stringContaining('rank B+'),
+    ]);
+
+    // Her own pink spark is Turf; the second veteran has none.
+    await fireEvent.click(screen.getByRole('button', { name: 'Turf' }));
+    expect(tiles()).toHaveLength(1);
+    await fireEvent.click(screen.getByRole('button', { name: 'Turf' }));
+    await fireEvent.input(screen.getByRole('searchbox', { name: 'Name or skill' }), {
+      target: { value: 'pretend straight' },
+    });
+    expect(tiles()).toHaveLength(1);
+    await fireEvent.input(screen.getByRole('searchbox', { name: 'Name or skill' }), {
+      target: { value: '' },
+    });
+
+    await fireEvent.click(tiles()[0]!);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Rank score 15,000');
+    expect(dialog).toHaveTextContent('Pretend Series');
+    expect(dialog).toHaveTextContent('Pace Chaser');
+    expect(dialog).toHaveTextContent('UG4');
+    expect(dialog).toHaveTextContent('UF3');
+    expect(dialog).toHaveTextContent('Lv 4 Made-Up Unique Sprint');
+    expect(dialog).toHaveTextContent('Grandparent 1.1');
+    expect(dialog).toHaveTextContent('MLB');
+    expect((await axe.run(dialog)).violations).toEqual([]);
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await fireEvent.click(screen.getByRole('button', { name: 'Clear veterans' }));
+    expect(screen.getByText('No veterans yet')).toBeInTheDocument();
+    expect(sessionStorage.getItem(VETERANS_KEY)).toBeNull();
   });
 
   it('turns away a file for another tab, and offers to go there', async () => {
@@ -369,13 +429,13 @@ describe('DeckCollectionPage', () => {
     render(DeckCollectionPage);
     await fireEvent.change(await screen.findByLabelText(/Drop your support_card_data\.json/), {
       target: {
-        files: [file('trained_chara_data.json', [{ trained_chara_id: 7, card_id: 100101 }])],
+        files: [file('trained_chara_data.json', [veteranRow()])],
       },
     });
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'trained_chara_data.json holds your veterans. It goes on the Veterans tab.',
     );
-    expect(loadTrained(sessionStorage)).toEqual([]);
+    expect(loadVeterans(sessionStorage)).toEqual([]);
     await fireEvent.click(screen.getByRole('button', { name: 'Go to Veterans' }));
     expect(screen.getByRole('tab', { name: 'Veterans' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('alert')).toBeNull();

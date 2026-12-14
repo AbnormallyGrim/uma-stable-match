@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { COLLECTION_KEY } from './collection';
 import { ACCOUNT_KEY, saveAccount, sessionMarker, SIGNED_IN_COOKIE } from './session';
-import { TRAINED_KEY } from './umadump';
+import { OLD_TRAINED_KEY, VETERANS_KEY } from './veterans';
 
 const marker = '1794170000';
 const person = { discordId: '100000000000000001', name: 'Made Up', avatar: null };
@@ -88,20 +88,22 @@ describe('clearAccount', () => {
     const { account, loadAccount } = await load();
     await loadAccount();
     expect(account.current).toEqual(person);
-    sessionStorage.setItem(TRAINED_KEY, '[]');
+    sessionStorage.setItem(VETERANS_KEY, '[]');
     window.dispatchEvent(new StorageEvent('storage', { key: ACCOUNT_KEY, newValue: null }));
     expect(account.current).toBeNull();
-    expect(sessionStorage.getItem(TRAINED_KEY)).toBeNull();
+    expect(sessionStorage.getItem(VETERANS_KEY)).toBeNull();
   });
 
   it('forgets what the Deck Planner kept in this browser', async () => {
     sessionStorage.setItem(COLLECTION_KEY, '{"cards":[],"outfits":[]}');
-    sessionStorage.setItem(TRAINED_KEY, '[]');
+    sessionStorage.setItem(VETERANS_KEY, '[]');
+    sessionStorage.setItem(OLD_TRAINED_KEY, '[]');
     localStorage.setItem(COLLECTION_KEY, '{"cards":[],"outfits":[]}');
     const { clearAccount } = await load();
     clearAccount();
     expect(sessionStorage.getItem(COLLECTION_KEY)).toBeNull();
-    expect(sessionStorage.getItem(TRAINED_KEY)).toBeNull();
+    expect(sessionStorage.getItem(VETERANS_KEY)).toBeNull();
+    expect(sessionStorage.getItem(OLD_TRAINED_KEY)).toBeNull();
     expect(localStorage.getItem(COLLECTION_KEY)).toBeNull();
   });
 });

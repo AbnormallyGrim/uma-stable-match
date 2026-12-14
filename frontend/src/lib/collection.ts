@@ -12,7 +12,7 @@ import {
   type PoolOutfit,
 } from './card-pool';
 import { localStorageOrNone } from './session';
-import { TRAINED_KEY } from './umadump';
+import { clearVeterans } from './veterans';
 
 /** An owned support card. */
 export interface OwnedCard {
@@ -96,17 +96,17 @@ export function clearCollection(storage: Storage | undefined): void {
 }
 
 /**
- * Forgets everything the Deck Planner keeps in the browser, the collection and trained umas, as
+ * Forgets everything the Deck Planner keeps in the browser, the collection and veterans, as
  * when the player signs out. Also drops a collection an older version kept in `localStorage`.
  */
 export function forgetDeckPlannerSession(): void {
   for (const storage of [sessionStorageOrNone(), localStorageOrNone()]) {
     try {
       storage?.removeItem(COLLECTION_KEY);
-      storage?.removeItem(TRAINED_KEY);
     } catch {
       // Blocked storage holds nothing to forget.
     }
+    clearVeterans(storage);
   }
 }
 

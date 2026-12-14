@@ -115,7 +115,25 @@ export const rawCardPool = {
     '100011': 'Made-Up Unique Sprint',
     '200011': 'Pretend Straightaways',
     '200021': 'Sample Corners',
+    '200031': 'Invented Gold Finish',
   },
+  skill_kinds: {
+    '100011': 'unique',
+    '200011': 'white',
+    '200021': 'white',
+    '200031': 'gold',
+    '200041': 'rainbow',
+  },
+  sparks: {
+    '103': { name: 'Speed', type: 'stat', stars: 3, key: 'speed' },
+    '201': { name: 'Stamina', type: 'stat', stars: 1, key: 'stamina' },
+    '1102': { name: 'Turf', type: 'aptitude', stars: 2, key: 'turf' },
+    '10010101': { name: 'Made-Up Unique Sprint', type: 'unique_skill', stars: 1 },
+    '2000112': { name: 'Pretend Straightaways', type: 'skill', stars: 2 },
+    '3000101': { name: 'Example Cup', type: 'race', stars: 1 },
+    '9999': { name: 'Broken', type: 'colour', stars: 1 },
+  },
+  scenarios: { '1': 'Example Finale', '4': 'Pretend Series' },
 };
 
 /** The same card pool, as `parseCardPool` reads it. */
@@ -219,7 +237,18 @@ export const cardPool: CardPool = {
     100011: 'Made-Up Unique Sprint',
     200011: 'Pretend Straightaways',
     200021: 'Sample Corners',
+    200031: 'Invented Gold Finish',
   },
+  skillKinds: { 100011: 'unique', 200011: 'white', 200021: 'white', 200031: 'gold' },
+  sparks: {
+    103: { name: 'Speed', type: 'stat', stars: 3, key: 'speed' },
+    201: { name: 'Stamina', type: 'stat', stars: 1, key: 'stamina' },
+    1102: { name: 'Turf', type: 'aptitude', stars: 2, key: 'turf' },
+    10010101: { name: 'Made-Up Unique Sprint', type: 'unique_skill', stars: 1, key: null },
+    2000112: { name: 'Pretend Straightaways', type: 'skill', stars: 2, key: null },
+    3000101: { name: 'Example Cup', type: 'race', stars: 1, key: null },
+  },
+  scenarios: { 1: 'Example Finale', 4: 'Pretend Series' },
 };
 
 const entry = (score: number, rank: number, tier: string) => ({ score, rank, tier });
@@ -273,3 +302,63 @@ export const rawTierList = {
     { id: 2, name: 'Made-Up Cup', cards: [] },
   ],
 };
+
+/** A veteran as UmaDump writes her, with every field the reader needs and some it must drop. */
+export const veteranRow = (extra: Record<string, unknown> = {}) => ({
+  viewer_id: 98765,
+  owner_viewer_id: 456,
+  trained_chara_id: 7,
+  card_id: 100101,
+  memo: 'made up',
+  nickname_id: 9,
+  nickname_id_array: [9],
+  win_saddle_id_array: [1, 2],
+  race_result_list: [{ race_instance_id: 1 }],
+  rarity: 4,
+  talent_level: 3,
+  speed: 1241,
+  stamina: 700,
+  power: 900,
+  guts: 400,
+  wiz: 1332,
+  fans: 123000,
+  wins: 12,
+  rank: 20,
+  rank_score: 15000,
+  scenario_id: 4,
+  running_style: 2,
+  proper_ground_turf: 8,
+  proper_ground_dirt: 1,
+  proper_distance_short: 2,
+  proper_distance_mile: 5,
+  proper_distance_middle: 7,
+  proper_distance_long: 6,
+  proper_running_style_nige: 1,
+  proper_running_style_senko: 7,
+  proper_running_style_sashi: 6,
+  proper_running_style_oikomi: 5,
+  register_time: '2026-01-02 03:04:05',
+  is_locked: 1,
+  skill_array: [
+    { skill_id: 200011, level: 1 },
+    { skill_id: 100011, level: 4 },
+  ],
+  support_card_list: [
+    { position: 2, support_card_id: 20001, limit_break_count: 2, exp: 1 },
+    { position: 1, support_card_id: 30001, limit_break_count: 4, exp: 1 },
+  ],
+  factor_info_array: [{ factor_id: 103, level: 1 }, { factor_id: 0 }, { factor_id: 1102 }],
+  succession_chara_array: [
+    { position_id: 21, card_id: 100101, factor_info_array: [{ factor_id: 201 }] },
+    {
+      position_id: 20,
+      card_id: 100801,
+      factor_info_array: [{ factor_id: 301 }],
+      owner_viewer_id: 5,
+    },
+    { position_id: 10, card_id: 100901, factor_info_array: [{ factor_id: 202 }] },
+    { position_id: 11, card_id: 0, factor_info_array: [] },
+    { position_id: 12, card_id: 100201, factor_info_array: [] },
+  ],
+  ...extra,
+});

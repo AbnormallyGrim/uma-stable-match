@@ -41,17 +41,28 @@
   import SiteFooter from './SiteFooter.svelte';
   import {
     chooseFile,
-    loadTrained,
     readCards,
     readOutfits,
-    readTrained,
-    saveTrained,
+    readVeterans,
     TAB_FILES,
     UMADUMP_URL,
     UmaDumpError,
     type CollectionTab,
   } from './umadump';
   import UmaDumpFilesDialog from './UmaDumpFilesDialog.svelte';
+  import VeteranFilters from './VeteranFilters.svelte';
+  import VeteranGrid from './VeteranGrid.svelte';
+  import {
+    careerRank,
+    clearVeterans,
+    emptyVeteranView,
+    loadVeterans,
+    OLD_TRAINED_KEY,
+    ownSpark,
+    saveVeterans,
+    showVeterans,
+    type Veteran,
+  } from './veterans';
 
   const storage = typeof localStorage === 'undefined' ? undefined : localStorage;
   const session = sessionStorageOrNone();
@@ -90,8 +101,23 @@
   /** Saved entries the card list no longer accepts, dropped when the collection was read. */
   let dropped = $state(0);
   let tab = $state<CollectionTab>('cards');
-  /** How many veterans this browser session keeps. */
-  let veteranCount = $state(loadTrained(session).length);
+  /** The veterans this browser session keeps. */
+  let veteranList = $state<Veteran[]>(loadVeterans(session));
+  /** This browser session didn't keep the veterans just read. */
+  let veteransNotKept = $state(false);
+  let veteranView = $state(emptyVeteranView());
+  /** Her career rank number at its best, and how many have a 3★ blue spark of their own. */
+  const veteranStats = $derived.by(() => {
+    if (pool.phase !== 'ready' || veteranList.length === 0) return null;
+    const sparks = pool.pool.sparks;
+    return {
+      best: Math.max(...veteranList.map((v) => v.rank)),
+      blue3: veteranList.filter((v) => {
+        const id = ownSpark(v.sparks, sparks, 'blue');
+        return id !== undefined && sparks[id]?.stars === 3;
+      }).length,
+    };
+  });
   /** Whether the "Which file?" dialog is open. */
   let whichOpen = $state(false);
   /**
@@ -258,6 +284,15 @@
     }
   }
 
+  function clearVeteranList() {
+    if (!window.confirm(t('deck.veterans.clearConfirm'))) return;
+    clearVeterans(session);
+    veteranList = [];
+    veteransNotKept = false;
+    veteranView = emptyVeteranView();
+    report = null;
+  }
+
   async function clear() {
     const onAccount = sync.place === 'account';
     if (!window.confirm(t(onAccount ? 'deck.clear.confirmAccount' : 'deck.clear.confirm'))) return;
@@ -321,10 +356,11 @@
     const lines: string[] = [];
     try {
       if (on === 'veterans') {
-        const trained = readTrained(text);
-        saveTrained(session, trained);
-        veteranCount = trained.length;
-        lines.push(t('deck.import.trained', { n: trained.length }));
+        const read = readVeterans(text);
+        veteransNotKept = !saveVeterans(session, read);
+        veteranList = read;
+        veteranView = emptyVeteranView();
+        lines.push(t('deck.import.trained', { n: read.length }));
       } else {
         const checked = checkCollection(
           on === 'cards'
@@ -372,6 +408,12 @@
   onMount(() => {
     // A collection an older version kept in this browser for good: now only sessions keep one.
     clearCollection(storage);
+    // Trained umas an older version kept in another shape: they're read again from the file.
+    try {
+      session?.removeItem(OLD_TRAINED_KEY);
+    } catch {
+      // Blocked storage holds nothing to forget.
+    }
     const features = new AbortController();
     void applyFeatures({ signal: features.signal }).then(() => {
       featuresKnown = true;
@@ -425,10 +467,25 @@
         onchange={update}
         heading={t('deck.collection.heading')}
         bind:tab
-        {veteranCount}
+        veteranCount={veteranList.length}
       >
         {#snippet top()}
-          {#if tab !== 'veterans'}
+          {#if tab === 'veterans'}
+            <dl class="counts">
+              <div>
+                <dd>{veteranList.length}</dd>
+                <dt>{t('deck.count.veterans')}</dt>
+              </div>
+              <div>
+                <dd>{veteranStats ? careerRank(veteranStats.best) : '–'}</dd>
+                <dt>{t('deck.count.bestRank')}</dt>
+              </div>
+              <div>
+                <dd>{veteranStats?.blue3 ?? 0}</dd>
+                <dt>{t('deck.count.blue3')}</dt>
+              </div>
+            </dl>
+          {:else}
             <dl class="counts">
               <div>
                 <dd>{collection.cards.length}</dd>
@@ -487,6 +544,12 @@
               {t('deck.veterans.session')}
               <a href={WISHLIST_PATH}>{t('deck.veterans.poll')}</a>
             </p>
+            {#if veteransNotKept}
+              <p class="report failed" role="alert">{t('deck.veterans.notKept')}</p>
+            {/if}
+            {#if veteranList.length > 0 && pool.phase === 'ready'}
+              <VeteranFilters pool={pool.pool} veterans={veteranList} bind:view={veteranView} />
+            {/if}
           {:else if sync.place === 'account'}
             {#if sync.phase === 'failed'}
               <div class="report failed sync" role="alert">
@@ -514,17 +577,27 @@
           {/if}
         {/snippet}
         {#snippet veterans()}
-          {#if veteranCount === 0}
+          {#if veteranList.length === 0}
             <div class="empty glass">
               <h2>{t('deck.veterans.empty')}</h2>
               <p>{t('deck.veterans.emptyHint', { file: TAB_FILES.veterans })}</p>
+              <p class="mobile">{t('deck.veterans.mobile')}</p>
             </div>
-          {:else}
-            <p class="status" role="status">{t('deck.veterans.kept', { n: veteranCount })}</p>
+          {:else if pool.phase === 'ready'}
+            <VeteranGrid
+              pool={pool.pool}
+              veterans={showVeterans(veteranList, pool.pool, veteranView)}
+            />
           {/if}
         {/snippet}
         {#snippet bottom()}
-          {#if tab !== 'veterans' && (collection.cards.length > 0 || collection.outfits.length > 0)}
+          {#if tab === 'veterans'}
+            {#if veteranList.length > 0}
+              <button type="button" class="clear glass" onclick={clearVeteranList}>
+                {t('deck.veterans.clear')}
+              </button>
+            {/if}
+          {:else if collection.cards.length > 0 || collection.outfits.length > 0}
             <button type="button" class="clear glass" onclick={() => void clear()}>
               {t('deck.clear')}
             </button>
@@ -602,6 +675,11 @@
   .empty p {
     margin: 0;
     color: var(--text-2);
+  }
+
+  .empty .mobile {
+    margin-top: 10px;
+    font-size: 0.85rem;
   }
 
   .linkish {
