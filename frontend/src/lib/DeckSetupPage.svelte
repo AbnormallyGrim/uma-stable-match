@@ -19,11 +19,16 @@
     loadSetup,
     newGoal,
     saveSetup,
+    withoutParent,
+    withParent,
     type CmChoice,
     type Goal,
+    type Lineage,
   } from './deck-setup';
   import { gapText, problemText } from './deck-setup-text';
   import Dropdown from './Dropdown.svelte';
+  import ParentPicker from './ParentPicker.svelte';
+  import RankBadge from './RankBadge.svelte';
   import { applyFeatures } from './features';
   import { HumanCheck } from './human';
   import { t } from './i18n';
@@ -35,6 +40,7 @@
   import SiteFooter from './SiteFooter.svelte';
   import Stepper from './Stepper.svelte';
   import TraineePicker from './TraineePicker.svelte';
+  import { loadVeterans } from './veterans';
 
   const storage = typeof localStorage === 'undefined' ? undefined : localStorage;
   const session = sessionStorageOrNone();
@@ -62,6 +68,9 @@
   let collection = $state<Collection>(emptyCollection());
   let setup = $state(loadSetup(session));
   let picking = $state(false);
+  /** The parent slot being picked, if any. */
+  let pickingParent = $state<number | null>(null);
+  const veterans = loadVeterans(session);
   let goalOpen = $state(false);
   let goalBox: HTMLElement | undefined = $state();
 
@@ -144,6 +153,24 @@
     );
   }
 
+  const outfitOf = (id: number) =>
+    data.phase === 'ready' ? data.pool.outfits.find((o) => o.id === id) : undefined;
+
+  function nameOf(id: number): string {
+    const o = outfitOf(id);
+    return o ? `${o.character} [${o.title}]` : t('deck.veteran.unknown', { id: String(id) });
+  }
+
+  function pickParent(lineage: Lineage) {
+    if (pickingParent === null) return;
+    setup = withParent(setup, pickingParent, lineage);
+    pickingParent = null;
+  }
+
+  function removeParent(slot: number) {
+    setup = withoutParent(setup, slot);
+  }
+
   function pickTrainee(outfit: PoolOutfit) {
     setup.outfitId = outfit.id;
     setup.stars = owned.get(outfit.id) ?? outfit.defaultStars;
@@ -165,7 +192,13 @@
   }
 
   function onwindowkeydown(event: KeyboardEvent) {
-    if (goalOpen && !picking && event.key === 'Escape' && !event.defaultPrevented) {
+    if (
+      goalOpen &&
+      !picking &&
+      pickingParent === null &&
+      event.key === 'Escape' &&
+      !event.defaultPrevented
+    ) {
       goalOpen = false;
     }
   }
@@ -216,14 +249,79 @@
       <aside class="sidebar glass" aria-label={t('deck.setup.lineage')}>
         <h1>{t('deck.setup.heading')}</h1>
         <div class="tree">
-          <div class="gen four" aria-hidden="true">
-            {#each [0, 1, 2, 3] as i (i)}<span class="ft gp"></span>{/each}
+          <div class="gen four">
+            {#each [0, 1, 2, 3] as i (i)}
+              {@const g = setup.parents[Math.floor(i / 2)]?.grandparents[i % 2]}
+              {@const o = g ? outfitOf(g.outfitId) : undefined}
+              {#if g}
+                <span class="ft gp" title={nameOf(g.outfitId)}>
+                  {#if o?.portrait}
+                    <img src={o.portrait} alt={nameOf(g.outfitId)} width="70" height="70" />
+                  {:else}
+                    <span class="initial small" role="img" aria-label={nameOf(g.outfitId)}>
+                      {(o?.character ?? '?').slice(0, 1)}
+                    </span>
+                  {/if}
+                </span>
+              {:else}
+                <span class="ft gp none" aria-hidden="true"></span>
+              {/if}
+            {/each}
           </div>
           <svg class="links" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true">
             <path d="M12.5 0 V10 H37.5 M25 10 V20 M62.5 0 V10 H87.5 M75 10 V20" />
           </svg>
-          <div class="gen two" aria-hidden="true">
-            <span class="ft par"></span><span class="ft par"></span>
+          <div class="gen two">
+            {#each [0, 1] as slot (slot)}
+              {@const lineage = setup.parents[slot]}
+              {#if lineage}
+                {@const o = outfitOf(lineage.parent.outfitId)}
+                {@const vet = veterans.find((v) => v.id === lineage.veteranId)}
+                <span class="ft par filled">
+                  <button
+                    type="button"
+                    class="pic"
+                    aria-haspopup="dialog"
+                    aria-label={t('deck.setup.parent.change', {
+                      n: slot + 1,
+                      name: nameOf(lineage.parent.outfitId),
+                    })}
+                    title={nameOf(lineage.parent.outfitId)}
+                    onclick={() => (pickingParent = slot)}
+                  >
+                    {#if o?.portrait}
+                      <img src={o.portrait} alt="" width="142" height="142" />
+                    {:else}
+                      <span class="initial" aria-hidden="true">
+                        {(o?.character ?? '?').slice(0, 1)}
+                      </span>
+                    {/if}
+                  </button>
+                  {#if vet}<span class="badge"><RankBadge rank={vet.rank} /></span>{/if}
+                  <button
+                    type="button"
+                    class="x"
+                    aria-label={t('deck.setup.parent.remove', { n: slot + 1 })}
+                    title={t('deck.setup.parent.remove', { n: slot + 1 })}
+                    onclick={() => removeParent(slot)}
+                  >
+                    ✕
+                  </button>
+                </span>
+              {:else}
+                <button
+                  type="button"
+                  class="ft par empty"
+                  aria-haspopup="dialog"
+                  aria-label={t('deck.setup.parent.add', { n: slot + 1 })}
+                  title={t('deck.setup.parent.add', { n: slot + 1 })}
+                  disabled={slot > setup.parents.length}
+                  onclick={() => (pickingParent = slot)}
+                >
+                  <span class="plus" aria-hidden="true">+</span>
+                </button>
+              {/if}
+            {/each}
           </div>
           <svg class="links" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true">
             <path d="M25 0 V10 H75 M50 10 V20" />
@@ -339,6 +437,17 @@
   />
 {/if}
 
+{#if pickingParent !== null && data.phase === 'ready'}
+  <ParentPicker
+    pool={data.pool}
+    {veterans}
+    {setup}
+    slot={pickingParent}
+    onpick={pickParent}
+    onclose={() => (pickingParent = null)}
+  />
+{/if}
+
 {#if readingReleases}
   <ReleaseNotes releases={RELEASES} onclose={() => (readingReleases = false)} />
 {/if}
@@ -426,6 +535,71 @@
   .ft.kid:hover,
   .ft.kid:focus-visible {
     box-shadow: 0 0 0 4px rgb(212 175 55 / 30%);
+  }
+
+  .ft.gp.none {
+    opacity: 0.6;
+  }
+
+  .ft.par.empty {
+    padding: 0;
+    color: var(--text-2);
+    cursor: pointer;
+  }
+
+  .ft.par.empty:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .ft.par.filled {
+    position: relative;
+    overflow: visible;
+    border: 2px solid var(--accent);
+  }
+
+  .ft .pic {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    overflow: hidden;
+    background: none;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+  }
+
+  .ft .pic img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .badge {
+    position: absolute;
+    bottom: -6px;
+    left: 50%;
+    translate: -50% 0;
+  }
+
+  .x {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    color: var(--text);
+    font-size: 0.8rem;
+    background: var(--card);
+    border: 1px solid var(--control-border);
+    border-radius: 50%;
+  }
+
+  .initial.small {
+    font-size: 1.4rem;
   }
 
   .ft img {

@@ -1224,6 +1224,19 @@ export const en = {
     `${who} has more than one pink spark.`,
   'deck.setup.problem.too-many.unique_skill': ({ who }: { who: string }) =>
     `${who} has more than one unique skill spark.`,
+  'deck.setup.parent.add': ({ n }: { n: number }) => `Add parent ${n}`,
+  'deck.setup.parent.change': ({ n, name }: { n: number; name: string }) =>
+    `Parent ${n}: ${name}. Change`,
+  'deck.setup.parent.remove': ({ n }: { n: number }) => `Remove parent ${n}`,
+  'deck.setup.parent.title': ({ n }: { n: number }) => `Parent ${n}`,
+  'deck.setup.parent.about':
+    'From your veterans. Parents are kept in this browser session only and sent with each deck request.',
+  'deck.setup.parent.none': 'No veterans yet. Load them on My Collection’s Veterans tab.',
+  'deck.setup.parent.toCollection': 'Go to My Collection',
+  'deck.setup.blocked.trainee': 'Same uma as the trainee',
+  'deck.setup.blocked.other': 'Same uma as the other parent',
+  'deck.veteran.useAsParent': 'Use as a parent',
+  'deck.veteran.useAsParentAbout': 'Opens Plan a deck with her as a parent.',
 };
 
 /** The messages every language provides. */

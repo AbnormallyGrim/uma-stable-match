@@ -10,6 +10,7 @@ import { deckPlanner } from './deck-planner.svelte';
 import { CMS_PATH, DECK_SETUP_KEY, loadSetup } from './deck-setup';
 import DeckSetupPage from './DeckSetupPage.svelte';
 import { rawCardPool } from './deck-test-data';
+import { saveVeterans, type Veteran } from './veterans';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -33,6 +34,44 @@ const CMS = {
   ],
 };
 
+// A second uma, so a parent can differ from the trainee (Example Star, chara 1001).
+const pool = {
+  ...rawCardPool,
+  outfits: [
+    ...rawCardPool.outfits,
+    {
+      ...rawCardPool.outfits[0],
+      id: 100201,
+      chara_id: 1002,
+      character: 'Sample Runner',
+      name: '[Test Silks] Sample Runner',
+      title: 'Test Silks',
+    },
+  ],
+};
+
+const veteran = (id: number, outfitId: number, extra: Partial<Veteran> = {}): Veteran => ({
+  id,
+  outfitId,
+  sparks: [103],
+  stars: 3,
+  awakening: 1,
+  stats: { speed: 900, stamina: 700, power: 800, guts: 400, wit: 600 },
+  aptitudes: {} as Veteran['aptitudes'],
+  runningStyle: 'pace',
+  rank: 12,
+  rankScore: 10000 + id,
+  scenarioId: 1,
+  fans: 1,
+  wins: 1,
+  trainedAt: '2026-01-01 00:00:00',
+  locked: false,
+  skills: [],
+  deck: [],
+  parents: [],
+  ...extra,
+});
+
 function stubServer({ enabled = true, published = true } = {}) {
   const fetch = vi.fn((path: string) => {
     if (path === '/api/v1/features') return Promise.resolve(json({ deck_planner: enabled }));
@@ -44,8 +83,7 @@ function stubServer({ enabled = true, published = true } = {}) {
         json({ card_pool: published ? rawCardPool.version : null, tier_list: null }),
       );
     }
-    if (path.startsWith('/api/v1/deck-planner/card-pool/'))
-      return Promise.resolve(json(rawCardPool));
+    if (path.startsWith('/api/v1/deck-planner/card-pool/')) return Promise.resolve(json(pool));
     if (path === CMS_PATH) return Promise.resolve(json(CMS));
     return Promise.resolve(json({ error: 'not found' }, 404));
   });
@@ -216,5 +254,85 @@ describe('DeckSetupPage', () => {
     await fireEvent.click(await screen.findByRole('button', { name: /Made-up Turf 2400m/ }));
     const results = await axe.run(container);
     expect(results.violations).toEqual([]);
+  });
+
+  it('says where to load veterans when there are none, and fills parent 1 first', async () => {
+    stubServer();
+    render(DeckSetupPage);
+    expect(await screen.findByRole('button', { name: 'Add parent 2' })).toBeDisabled();
+    await fireEvent.click(screen.getByRole('button', { name: 'Add parent 1' }));
+    const dialog = screen.getByRole('dialog', { name: 'Parent 1' });
+    expect(within(dialog).getByText(/No veterans yet/)).toBeVisible();
+    expect(within(dialog).getByRole('link', { name: 'Go to My Collection' })).toHaveAttribute(
+      'href',
+      '/deck-planner/collection',
+    );
+  });
+
+  it('picks parents from veterans, blocking the trainee’s own uma', async () => {
+    saveVeterans(sessionStorage, [
+      veteran(1, 100201, { parents: [{ outfitId: 100101, sparks: [201], grandparents: [] }] }),
+      veteran(2, 100101),
+    ]);
+    stubServer();
+    render(DeckSetupPage);
+    await pickTrainee(/Example Star \[Plain Outfit\]: Not owned/);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add parent 1' }));
+    const dialog = screen.getByRole('dialog', { name: 'Parent 1' });
+    const own = within(dialog).getByRole('button', {
+      name: /Example Star.*Same uma as the trainee/,
+    });
+    expect(own).toBeDisabled();
+    await fireEvent.click(within(dialog).getByRole('button', { name: /Sample Runner/ }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Parent 1: Sample Runner [Test Silks]. Change' }),
+    ).toBeVisible();
+    expect(screen.getByRole('img', { name: 'Example Star [Plain Outfit]' })).toBeInTheDocument();
+    expect(loadSetup(sessionStorage).parents).toEqual([
+      {
+        parent: { outfitId: 100201, sparks: [103] },
+        grandparents: [{ outfitId: 100101, sparks: [201] }],
+        veteranId: 1,
+      },
+    ]);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Add parent 2' }));
+    const second = screen.getByRole('dialog', { name: 'Parent 2' });
+    expect(
+      within(second).getByRole('button', { name: /Sample Runner.*Same uma as the other parent/ }),
+    ).toBeDisabled();
+    await fireEvent.click(within(second).getByRole('button', { name: 'Close' }));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove parent 1' }));
+    expect(screen.getByRole('button', { name: 'Add parent 1' })).toBeVisible();
+    expect(loadSetup(sessionStorage).parents).toEqual([]);
+  });
+
+  it('flags a parent that clashes with a newly picked trainee', async () => {
+    saveVeterans(sessionStorage, [veteran(1, 100201)]);
+    sessionStorage.setItem(
+      DECK_SETUP_KEY,
+      JSON.stringify({
+        outfitId: 100101,
+        stars: 3,
+        scenarioId: 1,
+        goal: { kind: 'cm', cmId: null, runningStyle: 'pace', role: null },
+        parents: [{ parent: { outfitId: 100201, sparks: [103] }, grandparents: [], veteranId: 1 }],
+      }),
+    );
+    stubServer();
+    render(DeckSetupPage);
+    await fireEvent.click(
+      await screen.findByRole('button', { name: /Example Star \[Plain Outfit\]: change trainee/ }),
+    );
+    await fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: /Sample Runner/ }),
+    );
+    expect(
+      within(await status()).getByText('Parent 1 is the same uma as the trainee.'),
+    ).toBeVisible();
   });
 });

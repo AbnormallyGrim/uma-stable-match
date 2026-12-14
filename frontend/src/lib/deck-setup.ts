@@ -17,7 +17,7 @@ import {
 import { checkCollection, type Collection } from './collection';
 import { t } from './i18n';
 import { describeError, type ErrorMessage } from './states';
-import type { Ancestor } from './veterans';
+import type { Ancestor, Veteran } from './veterans';
 
 /** Where the web app asks for a deck. */
 export const DECK_PATH = '/api/v1/deck';
@@ -284,6 +284,52 @@ function checkUma(uma: Ancestor, at: Where, pool: CardPool, problems: SetupProbl
   for (const type of ONE_PER_UMA) {
     if ((perType.get(type) ?? 0) > 1) problems.push({ kind: 'too-many-sparks', at, type });
   }
+}
+
+/** A veteran as a parent: her outfit and sparks, and her own parents as grandparents. */
+export const lineageOf = (veteran: Veteran): Lineage => ({
+  parent: { outfitId: veteran.outfitId, sparks: [...veteran.sparks] },
+  grandparents: veteran.parents
+    .slice(0, 2)
+    .map((g) => ({ outfitId: g.outfitId, sparks: [...g.sparks] })),
+  veteranId: veteran.id,
+});
+
+/**
+ * `setup` with `lineage` as parent `slot` (0 or 1). Parents have no gaps, so a pick for the second
+ * slot while the first is empty fills the first.
+ */
+export function withParent(setup: DeckSetup, slot: number, lineage: Lineage): DeckSetup {
+  const parents = setup.parents.slice(0, 2);
+  parents[Math.min(slot, parents.length)] = lineage;
+  return { ...setup, parents };
+}
+
+/** `setup` without parent `slot`; the other parent becomes parent 1. */
+export const withoutParent = (setup: DeckSetup, slot: number): DeckSetup => ({
+  ...setup,
+  parents: setup.parents.filter((_, i) => i !== slot),
+});
+
+/** The slot "Use as a parent" fills: the first free one, or else the second. */
+export const freeParentSlot = (setup: DeckSetup): number => Math.min(setup.parents.length, 1);
+
+/**
+ * What picking `lineage` as parent `slot` would get wrong: the setup's problems about that parent
+ * and her grandparents, and the two parents being the same uma.
+ */
+export function pickProblems(
+  setup: DeckSetup,
+  slot: number,
+  lineage: Lineage,
+  pool: CardPool,
+): SetupProblem[] {
+  const at = Math.min(slot, setup.parents.length, 1);
+  return setupProblems(withParent(setup, slot, lineage), pool).filter((p) => {
+    if (p.kind === 'same-parents') return true;
+    if ('parent' in p) return p.parent === at;
+    return 'at' in p && p.at.parent === at;
+  });
 }
 
 /**

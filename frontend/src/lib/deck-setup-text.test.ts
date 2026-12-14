@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { cardPool } from './deck-test-data';
-import { gapText, problemText, whoText } from './deck-setup-text';
+import { blockText, gapText, problemText, whoText } from './deck-setup-text';
 
 describe('deck setup text', () => {
   it('words what is still needed', () => {
@@ -35,5 +35,18 @@ describe('deck setup text', () => {
     expect(
       problemText({ kind: 'too-many-sparks', at: { parent: 1 }, type: 'aptitude' }, cardPool),
     ).toBe('Parent 2 has more than one pink spark.');
+  });
+
+  it('says in a few words why a parent cannot be picked', () => {
+    expect(blockText([], cardPool)).toBeNull();
+    expect(blockText([{ kind: 'parent-is-trainee', parent: 0 }], cardPool)).toBe(
+      'Same uma as the trainee',
+    );
+    expect(blockText([{ kind: 'same-parents', parent: 1 }], cardPool)).toBe(
+      'Same uma as the other parent',
+    );
+    expect(blockText([{ kind: 'unknown-uma', at: { parent: 0 } }], cardPool)).toBe(
+      'Parent 1 isn’t in the card list.',
+    );
   });
 });

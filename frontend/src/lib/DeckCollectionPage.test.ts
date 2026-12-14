@@ -8,6 +8,7 @@ import { account, refreshAccount } from './account.svelte';
 import { COLLECTION_KEY, loadCollection, saveCollection, type Collection } from './collection';
 import DeckCollectionPage from './DeckCollectionPage.svelte';
 import { deckPlanner } from './deck-planner.svelte';
+import { DECK_SETUP_KEY, loadSetup } from './deck-setup';
 import { rawCardPool, veteranRow } from './deck-test-data';
 import { SAVED_COLLECTION_PATH } from './saved-collection';
 import { loadVeterans, OLD_TRAINED_KEY, VETERANS_KEY } from './veterans';
@@ -362,6 +363,37 @@ describe('DeckCollectionPage', () => {
     });
     expect(loadVeterans(sessionStorage)).toHaveLength(1);
     expect(sessionStorage.getItem(COLLECTION_KEY)).not.toContain('trained');
+  });
+
+  it('puts a veteran in the deck plan from her dialog, unless she is the trainee’s uma', async () => {
+    stubServer();
+    render(DeckCollectionPage);
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Veterans' }));
+    await fireEvent.change(screen.getByLabelText(/Drop your trained_chara_data\.json/), {
+      target: { files: [file('trained_chara_data.json', [veteranRow()])] },
+    });
+    await fireEvent.click(
+      await screen.findByRole('button', { name: /Example Star \[Plain Outfit\], rank/ }),
+    );
+    await fireEvent.click(screen.getByRole('button', { name: 'Use as a parent' }));
+    expect(loadSetup(sessionStorage).parents).toEqual([
+      expect.objectContaining({
+        parent: expect.objectContaining({ outfitId: 100101 }),
+        veteranId: 7,
+      }),
+    ]);
+
+    sessionStorage.removeItem(DECK_SETUP_KEY);
+    sessionStorage.setItem(
+      DECK_SETUP_KEY,
+      JSON.stringify({ ...loadSetup(sessionStorage), outfitId: 100101, stars: 3 }),
+    );
+    await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent.click(
+      screen.getByRole('button', { name: /Example Star \[Plain Outfit\], rank/ }),
+    );
+    expect(screen.getByRole('button', { name: 'Use as a parent' })).toBeDisabled();
+    expect(screen.getByText('Same uma as the trainee')).toBeVisible();
   });
 
   it('shows veterans as tiles that open her dialog, with filters and Clear', async () => {

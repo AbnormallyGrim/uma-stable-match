@@ -43,3 +43,12 @@ export function problemText(problem: SetupProblem, pool: CardPool): string {
       return t(`deck.setup.problem.too-many.${problem.type}`, { who: whoText(problem.at) });
   }
 }
+
+/** Why a parent can't be picked, in a few words, or `null` if she can. */
+export function blockText(problems: SetupProblem[], pool: CardPool): string | null {
+  const first = problems[0];
+  if (!first) return null;
+  if (first.kind === 'parent-is-trainee') return t('deck.setup.blocked.trainee');
+  if (first.kind === 'same-parents') return t('deck.setup.blocked.other');
+  return problemText(first, pool);
+}

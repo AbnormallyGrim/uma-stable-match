@@ -25,13 +25,22 @@
     type Collection,
   } from './collection';
   import { deckPlanner } from './deck-planner.svelte';
+  import {
+    freeParentSlot,
+    lineageOf,
+    loadSetup,
+    pickProblems,
+    saveSetup,
+    withParent,
+  } from './deck-setup';
+  import { blockText } from './deck-setup-text';
   import { applyFeatures } from './features';
   import { t } from './i18n';
   import { language } from './language.svelte';
   import NavBar from './NavBar.svelte';
   import ReleaseNotes from './ReleaseNotes.svelte';
   import { hasUnseenRelease, markReleaseSeen, RELEASES } from './releases';
-  import { DECK_COLLECTION_PATH, LOGIN_PATH, WISHLIST_PATH } from './route';
+  import { DECK_COLLECTION_PATH, DECK_SETUP_PATH, LOGIN_PATH, WISHLIST_PATH } from './route';
   import {
     deleteFromAccount,
     fetchSavedCollection,
@@ -159,6 +168,13 @@
         if (!aborted(error)) pool = { phase: 'error' };
       },
     );
+  }
+
+  /** Puts `veteran` in the deck plan's first free parent slot (or the second) and opens it. */
+  function useAsParent(veteran: Veteran) {
+    const setup = loadSetup(session);
+    saveSetup(session, withParent(setup, freeParentSlot(setup), lineageOf(veteran)));
+    window.location.assign(DECK_SETUP_PATH);
   }
 
   /** Keeps the collection for this browser session, as when signed out. */
@@ -584,9 +600,18 @@
               <p class="mobile">{t('deck.veterans.mobile')}</p>
             </div>
           {:else if pool.phase === 'ready'}
+            {@const found = pool.pool}
             <VeteranGrid
-              pool={pool.pool}
-              veterans={showVeterans(veteranList, pool.pool, veteranView)}
+              pool={found}
+              veterans={showVeterans(veteranList, found, veteranView)}
+              onparent={useAsParent}
+              parentBlocked={(v) => {
+                const setup = loadSetup(session);
+                return blockText(
+                  pickProblems(setup, freeParentSlot(setup), lineageOf(v), found),
+                  found,
+                );
+              }}
             />
           {/if}
         {/snippet}

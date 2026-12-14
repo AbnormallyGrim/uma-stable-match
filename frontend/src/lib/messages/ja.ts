@@ -1193,4 +1193,18 @@ export const ja: Catalog = {
     `${who}に赤因子が複数あります。`,
   'deck.setup.problem.too-many.unique_skill': ({ who }: { who: string }) =>
     `${who}に固有スキルの因子が複数あります。`,
+  'deck.setup.parent.add': ({ n }: { n: number }) => `継承元${n}を追加`,
+  'deck.setup.parent.change': ({ n, name }: { n: number; name: string }) =>
+    `継承元${n}:${name}。変更`,
+  'deck.setup.parent.remove': ({ n }: { n: number }) => `継承元${n}を外す`,
+  'deck.setup.parent.title': ({ n }: { n: number }) => `継承元${n}`,
+  'deck.setup.parent.about':
+    '育成済みウマ娘から選びます。継承元はこのブラウザのセッションにだけ保存され、デッキを組むたびに送信されます。',
+  'deck.setup.parent.none':
+    '育成済みウマ娘がまだありません。マイコレクションの育成済みタブで読み込んでください。',
+  'deck.setup.parent.toCollection': 'マイコレクションへ',
+  'deck.setup.blocked.trainee': '育成ウマ娘と同じウマ娘',
+  'deck.setup.blocked.other': 'もう一方の継承元と同じウマ娘',
+  'deck.veteran.useAsParent': '継承元にする',
+  'deck.veteran.useAsParentAbout': 'このウマ娘を継承元にして「デッキを組む」を開きます。',
 };
