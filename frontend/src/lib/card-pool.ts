@@ -152,6 +152,11 @@ export interface PoolSpark {
   stars: number;
   /** The stat a blue spark or the aptitude a pink spark raises; `null` for the others. */
   key: Stat | Aptitude | null;
+  /**
+   * Shared by the same spark at every star count; a unique skill spark's is its outfit's ID.
+   * `null` from a pool published before groups were.
+   */
+  group: number | null;
 }
 
 /** The released cards and outfits of one published version. */
@@ -349,7 +354,8 @@ function spark(value: unknown): PoolSpark | null {
   const type = value.type as SparkType;
   if (!SPARK_TYPES.includes(type)) return null;
   const key = KEYS.includes(value.key as string) ? (value.key as Stat | Aptitude) : null;
-  return { name: value.name, type, stars: value.stars, key };
+  const group = isId(value.group) ? value.group : null;
+  return { name: value.name, type, stars: value.stars, key, group };
 }
 
 function icons(value: unknown): PoolIcons {

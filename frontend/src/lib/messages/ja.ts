@@ -1102,4 +1102,14 @@ export const ja: Catalog = {
   'deck.tiers.nextCopy': ({ from, to }) => `次の1枚（${from} → ${to}）：`,
   'deck.tiers.nextGain': ({ gain }) => `スコア${gain}。`,
   'deck.tiers.nextFrom': ({ gain, effects }) => `スコア${gain}（${effects}）。`,
+  'deck.build.error.setup.title': 'この設定ではデッキを組めません',
+  'deck.build.error.setup.detail': '育成ウマ娘、継承元、育成の目的を確認してください。',
+  'deck.build.error.busy.title': 'リクエストが多すぎます',
+  'deck.build.error.busy.detail': '1分ほど待ってからもう一度お試しください。',
+  'deck.build.error.notReady.title': 'デッキプランナーの準備がまだできていません',
+  'deck.build.error.notReady.detail':
+    'ゲームデータを読み込み中です。数分後にもう一度お試しください。',
+  'deck.build.error.timeout.title': 'デッキの作成に時間がかかりすぎました',
+  'deck.build.error.unavailable.title': 'デッキプランナーを利用できません',
+  'deck.build.error.unavailable.detail': 'しばらくしてからもう一度お試しください。',
 };

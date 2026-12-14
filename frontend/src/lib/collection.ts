@@ -12,6 +12,7 @@ import {
   type PoolOutfit,
 } from './card-pool';
 import { localStorageOrNone } from './session';
+import { clearSetup } from './deck-setup';
 import { clearVeterans } from './veterans';
 
 /** An owned support card. */
@@ -96,7 +97,7 @@ export function clearCollection(storage: Storage | undefined): void {
 }
 
 /**
- * Forgets everything the Deck Planner keeps in the browser, the collection and veterans, as
+ * Forgets everything the Deck Planner keeps in the browser, the collection, veterans and deck setup, as
  * when the player signs out. Also drops a collection an older version kept in `localStorage`.
  */
 export function forgetDeckPlannerSession(): void {
@@ -107,6 +108,7 @@ export function forgetDeckPlannerSession(): void {
       // Blocked storage holds nothing to forget.
     }
     clearVeterans(storage);
+    clearSetup(storage);
   }
 }
 
