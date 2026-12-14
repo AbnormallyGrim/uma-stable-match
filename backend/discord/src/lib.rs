@@ -49,7 +49,7 @@ pub use auth::{
     ACCOUNT_PATH, APPLICATIONS_PAGE, CALLBACK_PATH, LOGIN_PATH, MAX_SESSION_AGE, MAX_STATE_AGE,
     SESSION_PATH, SIGNED_IN_COOKIE, SIGN_OUT_PATH,
 };
-pub use bot::Discord;
+pub use bot::{AccountData, Discord};
 pub use config::{
     ApplicationId, BotToken, ClientSecret, DiscordConfig, KeySecret, PublicKey, PublicUrl,
     RateLimitConfig, SigningKey, DEFAULT_API_BASE, DEFAULT_AUTHORIZE_URL,

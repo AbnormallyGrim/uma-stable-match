@@ -371,6 +371,12 @@ pub(crate) async fn session_user(
 }
 
 impl Discord {
+    /// The signed-in person's Discord ID, `None` when nobody is signed in, or why the session
+    /// couldn't be checked.
+    pub async fn signed_in_user(&self, headers: &HeaderMap) -> Result<Option<u64>, StoreError> {
+        session_user(self, headers).await
+    }
+
     /// The signed-in person's Discord ID and display name, or `None` when nobody is signed in or
     /// the session can't be checked. The name is `None` when Discord can't be asked for it.
     pub async fn signed_in_person(&self, headers: &HeaderMap) -> Option<(u64, Option<String>)> {
@@ -458,7 +464,7 @@ fn from_this_site(config: &DiscordConfig, headers: &HeaderMap) -> bool {
         .is_some_and(|origin| origin.scheme() == site.scheme() && origin.host() == site.host())
 }
 
-/// Deletes the person's trainer links, pending keys and ad, ends all their sessions and signs
+/// Deletes the person's trainer links, pending keys, ad and other account data, ends all their sessions and signs
 /// them out.
 async fn delete_account(State(discord): State<Discord>, headers: HeaderMap) -> Response {
     let user = match signed_in(&discord, &headers).await {
@@ -472,6 +478,11 @@ async fn delete_account(State(discord): State<Discord>, headers: HeaderMap) -> R
     }
     if let Some(ads) = discord.applying().and_then(|applying| applying.ads()) {
         if let Err(err) = ads.delete(user).await {
+            return store_unavailable(&err);
+        }
+    }
+    for data in discord.account_data() {
+        if let Err(err) = data.forget(user).await {
             return store_unavailable(&err);
         }
     }

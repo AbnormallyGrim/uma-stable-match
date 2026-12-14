@@ -9,6 +9,7 @@ mod calibration;
 mod club;
 mod config;
 mod data_service;
+mod deck_collection;
 mod deck_planner;
 mod deck_service;
 mod details;
@@ -49,6 +50,7 @@ pub use config::{
 pub use data_service::{
     DataService, DataServiceConfig, DataServiceError, DataServiceToken, DataServiceUrl,
 };
+pub use deck_collection::{DeckCollections, COLLECTION_MAX_BYTES, COLLECTION_PATH};
 pub use deck_planner::{DeckPlanner, PublishToken, PUBLISH_MAX_BYTES, PUBLISH_PATH};
 pub use deck_service::{
     DeckService, DeckServiceConfig, DeckServiceToken, DeckServiceUrl, CMS_PATH, DECK_MAX_BYTES,

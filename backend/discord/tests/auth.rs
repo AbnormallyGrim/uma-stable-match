@@ -8,9 +8,9 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use uma_stable_match_discord::{
-    router, ApplicationId, BotToken, ClientSecret, Discord, DiscordConfig, PublicKey, PublicUrl,
-    SigningKey, ACCOUNT_PATH, APPLICATIONS_PAGE, CALLBACK_PATH, LOGIN_PATH, OPT_IN_PATH,
-    SESSION_PATH, SIGNED_IN_COOKIE, SIGN_OUT_PATH,
+    router, AccountData, ApplicationId, BotToken, ClientSecret, Discord, DiscordConfig, PublicKey,
+    PublicUrl, SigningKey, StoreError, ACCOUNT_PATH, APPLICATIONS_PAGE, CALLBACK_PATH, LOGIN_PATH,
+    OPT_IN_PATH, SESSION_PATH, SIGNED_IN_COOKIE, SIGN_OUT_PATH,
 };
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -18,6 +18,10 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const USER_ID: &str = "123456789012345678";
 
 fn app(server: &MockServer) -> Router {
+    router(discord(server))
+}
+
+fn discord(server: &MockServer) -> Discord {
     let mut config = DiscordConfig::new(
         ApplicationId::parse("1000").unwrap(),
         // The Ed25519 base point: a valid, made-up public key.
@@ -29,7 +33,7 @@ fn app(server: &MockServer) -> Router {
         PublicUrl::parse("https://example.test").unwrap(),
     );
     config.api_base = server.uri();
-    router(Discord::new(config).unwrap())
+    Discord::new(config).unwrap()
 }
 
 async fn get(app: &Router, uri: &str, cookie: Option<&str>) -> Response<Body> {
@@ -321,6 +325,62 @@ async fn deleting_the_account_needs_a_session_and_signs_out() {
             "{method}"
         );
     }
+}
+
+// Account data kept elsewhere: records who it forgot, or fails.
+#[derive(Debug, Default)]
+struct Kept {
+    forgotten: std::sync::Mutex<Vec<u64>>,
+    down: bool,
+}
+
+impl AccountData for Kept {
+    fn forget(
+        &self,
+        user: u64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StoreError>> + Send + '_>>
+    {
+        Box::pin(async move {
+            if self.down {
+                return Err(StoreError::TimedOut);
+            }
+            self.forgotten.lock().unwrap().push(user);
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn deleting_the_account_deletes_account_data_kept_elsewhere() {
+    let server = MockServer::start().await;
+    mock_discord(&server).await;
+    let kept = std::sync::Arc::new(Kept::default());
+    let app = router(discord(&server).with_account_data(kept.clone()));
+    let session = signed_in(&app).await;
+    let response = send(&app, "DELETE", ACCOUNT_PATH, Some(&session)).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        *kept.forgotten.lock().unwrap(),
+        [USER_ID.parse::<u64>().unwrap()]
+    );
+}
+
+#[tokio::test]
+async fn account_data_that_cannot_be_deleted_keeps_the_session() {
+    let server = MockServer::start().await;
+    mock_discord(&server).await;
+    let kept = std::sync::Arc::new(Kept {
+        down: true,
+        ..Kept::default()
+    });
+    let app = router(discord(&server).with_account_data(kept));
+    let session = signed_in(&app).await;
+    let response = send(&app, "DELETE", ACCOUNT_PATH, Some(&session)).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(set_cookies(&response).is_empty());
+    // Still signed in, so they can try again.
+    let me = get(&app, SESSION_PATH, Some(&session)).await;
+    assert_eq!(me.status(), StatusCode::OK);
 }
 
 #[tokio::test]

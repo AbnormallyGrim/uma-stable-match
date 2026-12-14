@@ -40,6 +40,8 @@ struct Pretend {
     paces: Shared<(String, Option<(i32, u32)>), proto::Pace>,
     // The Deck Planner's card pool and tier list.
     deck_planner: Arc<std::sync::Mutex<[Option<proto::DeckPlannerPart>; 2]>>,
+    // Saved collections by player hash.
+    collections: Shared<String, String>,
 }
 
 impl Pretend {
@@ -307,7 +309,64 @@ impl Serve for Pretend {
             tier_list,
         }))
     }
+
+    async fn get_deck_collection(
+        &self,
+        request: Request<proto::DeckCollectionRequest>,
+    ) -> Result<Response<proto::DeckCollectionResponse>, Status> {
+        if self.mode == Mode::Unavailable {
+            return Err(Status::unavailable("unavailable"));
+        }
+        let json = self
+            .collections
+            .lock()
+            .unwrap()
+            .get(&request.into_inner().player)
+            .cloned();
+        Ok(Response::new(proto::DeckCollectionResponse {
+            updated_ms: if json.is_some() { SAVED_MS } else { 0 },
+            json,
+        }))
+    }
+
+    async fn put_deck_collection(
+        &self,
+        request: Request<proto::PutDeckCollectionRequest>,
+    ) -> Result<Response<proto::PutDeckCollectionResponse>, Status> {
+        if self.mode == Mode::Unavailable {
+            return Err(Status::unavailable("unavailable"));
+        }
+        let request = request.into_inner();
+        self.collections
+            .lock()
+            .unwrap()
+            .insert(request.player, request.json);
+        Ok(Response::new(proto::PutDeckCollectionResponse {
+            updated_ms: SAVED_MS,
+        }))
+    }
+
+    async fn delete_deck_collection(
+        &self,
+        request: Request<proto::DeckCollectionRequest>,
+    ) -> Result<Response<proto::DeleteDeckCollectionResponse>, Status> {
+        if self.mode == Mode::Unavailable {
+            return Err(Status::unavailable("unavailable"));
+        }
+        let deleted = self
+            .collections
+            .lock()
+            .unwrap()
+            .remove(&request.into_inner().player)
+            .is_some();
+        Ok(Response::new(proto::DeleteDeckCollectionResponse {
+            deleted,
+        }))
+    }
 }
+
+// When the pretend service says a collection was saved.
+const SAVED_MS: i64 = 1_700_000_000_000;
 
 impl Pretend {
     // Refuses a scan window other than the default one, and answers nothing while unavailable.
@@ -393,6 +452,7 @@ async fn pretend_writes(
         numbers: Arc::default(),
         paces: Arc::default(),
         deck_planner: Arc::default(),
+        collections: Arc::default(),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -824,4 +884,50 @@ async fn deck_planner_calls_report_an_unavailable_service() {
         PublishedStore::latest(&service).await.unwrap_err(),
         StoreError::Unavailable(_)
     ));
+}
+
+#[tokio::test]
+async fn saves_reads_and_deletes_a_collection() {
+    let (service, _, _) = pretend_writes(&[], Mode::Answer).await;
+    let player = "0123456789abcdef0123456789abcdef".to_owned();
+    assert_eq!(
+        CollectionStore::get(&service, player.clone())
+            .await
+            .unwrap(),
+        None
+    );
+    let json = r#"{"cards":[],"outfits":[]}"#.to_owned();
+    let saved = CollectionStore::put(&service, player.clone(), json.clone())
+        .await
+        .unwrap();
+    assert_eq!(saved, SAVED_MS);
+    assert_eq!(
+        CollectionStore::get(&service, player.clone())
+            .await
+            .unwrap(),
+        Some(Saved {
+            json,
+            updated_ms: SAVED_MS
+        })
+    );
+    assert!(CollectionStore::delete(&service, player.clone())
+        .await
+        .unwrap());
+    assert!(!CollectionStore::delete(&service, player.clone())
+        .await
+        .unwrap());
+    assert_eq!(CollectionStore::get(&service, player).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn collection_calls_report_an_unavailable_service() {
+    let (service, _, _) = pretend_writes(&[], Mode::Unavailable).await;
+    let player = "0123456789abcdef0123456789abcdef".to_owned();
+    assert!(CollectionStore::get(&service, player.clone())
+        .await
+        .is_err());
+    assert!(CollectionStore::put(&service, player.clone(), "{}".into())
+        .await
+        .is_err());
+    assert!(CollectionStore::delete(&service, player).await.is_err());
 }
