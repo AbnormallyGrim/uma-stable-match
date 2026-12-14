@@ -335,4 +335,79 @@ describe('DeckSetupPage', () => {
       within(await status()).getByText('Parent 1 is the same uma as the trainee.'),
     ).toBeVisible();
   });
+
+  it('enters a friend’s parent by hand, and opens her there again to edit', async () => {
+    stubServer();
+    render(DeckSetupPage);
+    await pickTrainee(/Example Star \[Plain Outfit\]: Not owned/);
+    await fireEvent.click(screen.getByRole('button', { name: 'Add parent 1' }));
+    let dialog = screen.getByRole('dialog', { name: 'Parent 1' });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'A friend’s, by hand' }));
+    expect(
+      within(dialog).getByRole('button', { name: /Example Star.*Same uma as the trainee/ }),
+    ).toBeDisabled();
+    const use = within(dialog).getByRole('button', { name: 'Use as parent 1' });
+    expect(use).toBeDisabled();
+    await fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Sample Runner [Test Silks]' }),
+    );
+
+    await fireEvent.click(within(dialog).getByRole('combobox', { name: 'Blue spark (one stat)' }));
+    await fireEvent.click(await within(dialog).findByRole('option', { name: 'Speed' }));
+    expect(
+      within(within(dialog).getByRole('group', { name: 'Blue spark stars' })).getByRole('button', {
+        name: '3★',
+      }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await fireEvent.input(
+      within(dialog).getByRole('searchbox', { name: 'Add a white spark by name' }),
+      { target: { value: 'pretend' } },
+    );
+    await fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Add Pretend Straightaways ★★' }),
+    );
+    await fireEvent.click(within(dialog).getByRole('button', { name: '+ Grandparent 1' }));
+    await fireEvent.click(
+      within(dialog).getAllByRole('button', { name: 'Example Star [Plain Outfit]' }).at(-1)!,
+    );
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Use as parent 1' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('Friend')).toBeVisible();
+    expect(loadSetup(sessionStorage).parents).toEqual([
+      {
+        parent: { outfitId: 100201, sparks: [103, 2000112] },
+        grandparents: [{ outfitId: 100101, sparks: [] }],
+        veteranId: null,
+      },
+    ]);
+
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Parent 1: Sample Runner [Test Silks]. Change' }),
+    );
+    dialog = screen.getByRole('dialog', { name: 'Parent 1' });
+    expect(within(dialog).getByRole('button', { name: 'A friend’s, by hand' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    const parent = within(dialog).getByRole('region', { name: 'Parent 1' });
+    expect(
+      within(parent).getByRole('combobox', { name: 'Blue spark (one stat)' }),
+    ).toHaveTextContent('Speed');
+    expect(within(dialog).getByText('Pretend Straightaways')).toBeVisible();
+  });
+
+  it('has no accessibility problems axe can find in the hand entry', async () => {
+    stubServer();
+    render(DeckSetupPage);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add parent 1' }));
+    const dialog = screen.getByRole('dialog', { name: 'Parent 1' });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'A friend’s, by hand' }));
+    await fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Sample Runner [Test Silks]' }),
+    );
+    await fireEvent.click(within(dialog).getByRole('button', { name: '+ Grandparent 1' }));
+    const results = await axe.run(dialog);
+    expect(results.violations).toEqual([]);
+  });
 });
