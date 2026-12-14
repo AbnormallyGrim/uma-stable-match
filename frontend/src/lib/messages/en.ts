@@ -874,13 +874,13 @@ export const en = {
 
   'deck.loading': 'Loading…',
   'deck.unavailable': 'The Deck Planner isn’t available yet.',
-  'deck.collection.title': 'Collection · Deck Planner',
-  'deck.collection.heading': 'Your collection',
+  'deck.collection.title': 'My Collection · Deck Planner',
+  'deck.collection.heading': 'My Collection',
   'deck.pool.loading': 'Loading the cards…',
   'deck.pool.missing': 'The card list isn’t ready yet. Try again later.',
   'deck.pool.error': 'We couldn’t load the card list.',
   'deck.pool.retry': 'Try again',
-  'deck.import.heading': 'Upload your collection',
+  'deck.import.heading': 'Upload',
   'deck.import.get': 'Get UmaDump',
   'fileDrop.drop': 'Drag & drop files here',
   'fileDrop.or': 'or',
@@ -888,15 +888,12 @@ export const en = {
   'fileDrop.size': ({ size }: { size: string }) => `${size} KB`,
   'deck.import.cards': ({ n }: { n: number }) =>
     `Loaded ${n} support ${n === 1 ? 'card' : 'cards'}.`,
-  'deck.import.trained': ({ n }: { n: number }) =>
-    `Kept ${n} trained ${n === 1 ? 'uma' : 'umas'} for this browser session, to pick parents from.`,
+  'deck.import.trained': ({ n }: { n: number }) => `Read ${n} ${n === 1 ? 'veteran' : 'veterans'}.`,
   'deck.import.skipped': ({ n }: { n: number }) =>
     `Skipped ${n} ${n === 1 ? 'entry' : 'entries'} that aren’t in the card list yet or aren’t valid.`,
-  'deck.import.noFiles':
-    'None of those are UmaDump’s files. Choose support_card_data.json, card_data.json or trained_chara_data.json.',
   'deck.import.not-json': ({ file }: { file: string }) => `${file} isn’t a JSON file.`,
   'deck.import.not-umadump': ({ file }: { file: string }) =>
-    `${file} doesn’t look like UmaDump’s file. Nothing was loaded.`,
+    `${file} doesn’t look like UmaDump’s file. Save it again with UmaDump and drop the new file.`,
   'deck.import.incomplete': ({ file }: { file: string }) =>
     `${file} looks incomplete. Save it again with UmaDump. Nothing was loaded.`,
   'deck.clear': 'Clear collection',
@@ -932,16 +929,52 @@ export const en = {
   'deck.clear.confirmAccount': 'Delete every card and trainee saved to your account?',
   'deck.clear.confirm': 'Remove every card and trainee from this browser?',
   'deck.tab.outfits': 'Trainees',
+  'deck.tab.veterans': 'Veterans',
+  'deck.tabs.label': 'Collection',
+  'fileDrop.dropFile': ({ file }: { file: string }) => `Drop your ${file}`,
+  'deck.import.which': 'Which file?',
+  'deck.import.goto': ({ tab }: { tab: string }) => `Go to ${tab}`,
+  'deck.import.noun.cards': 'support cards',
+  'deck.import.noun.outfits': 'trainees',
+  'deck.import.noun.veterans': 'veterans',
+  'deck.import.elsewhere': ({ file, holds, tab }: { file: string; holds: string; tab: string }) =>
+    `${file} holds your ${holds}. It goes on the ${tab} tab.`,
+  'deck.import.unused': ({ file, wanted }: { file: string; wanted: string }) =>
+    `${file} isn’t used here. This tab takes ${wanted} from UmaDump’s folder.`,
+  'deck.import.noneHere': ({ wanted }: { wanted: string }) =>
+    `None of these is ${wanted}. Nothing was loaded.`,
+  'deck.import.skippedFiles': ({ files }: { files: string }) =>
+    `Skipped ${files}: not for this tab.`,
+  'deck.which.title': 'Which UmaDump file goes here?',
+  'deck.which.intro': 'UmaDump saves one file per kind of data. Each tab takes one of them.',
+  'deck.which.step1': 'Run UmaDump on your PC while the game is open.',
+  'deck.which.step2': 'Open the folder it saves to.',
+  'deck.which.step3': ({ file }: { file: string }) => `On this tab, pick ${file}.`,
+  'deck.which.file': 'File',
+  'deck.which.holds': 'What’s in it',
+  'deck.which.goesOn': 'Goes on',
+  'deck.which.holds.cards': 'Your support cards and their limit breaks',
+  'deck.which.holds.outfits': 'Your trainees (outfits) and their stars',
+  'deck.which.holds.veterans': 'Your veterans: stats, sparks, skills, parents and deck',
+  'deck.which.holds.events': 'Which story events you’ve seen',
+  'deck.which.holds.other': 'Any other file UmaDump saves',
+  'deck.which.here': 'This tab',
+  'deck.which.unused': 'Not used',
+  'deck.which.local.collection':
+    'Files are read in your browser. Signed in, your cards and trainees are saved to your account.',
+  'deck.which.local.veterans':
+    'Files are read in your browser. Veterans are kept for this browser session only.',
+  'deck.veterans.session':
+    'We don’t store your veterans: they’re kept for this browser session only.',
+  'deck.veterans.poll': 'Want them saved? Vote on the wishlist.',
+  'deck.veterans.empty': 'No veterans yet',
+  'deck.veterans.emptyHint': ({ file }: { file: string }) =>
+    `Drop ${file} from UmaDump’s folder on the upload box.`,
+  'deck.veterans.kept': ({ n }: { n: number }) =>
+    `${n} ${n === 1 ? 'veteran' : 'veterans'} kept for this browser session.`,
   'deck.count.cards': 'cards',
   'deck.count.mlb': 'at MLB',
   'deck.count.outfits': 'trainees',
-  'deck.side.show': 'Show',
-  'deck.shown.cards': ({ n }: { n: number }) => `${n} support ${n === 1 ? 'card' : 'cards'}`,
-  'deck.shown.outfits': ({ n }: { n: number }) => `${n} ${n === 1 ? 'trainee' : 'trainees'}`,
-  'deck.hint.cards': 'Tap a card for its details. Cards entered by hand count as max level.',
-  'deck.hint.outfits': 'Tap a trainee for her details.',
-  'deck.hint.quick.cards': 'Quick select: each tap adds a copy, then back to not owned.',
-  'deck.hint.quick.outfits': 'Quick select: each tap adds a star, then back to not owned.',
   'deck.filter.quick': 'Quick select',
   'deck.filter.quickAbout': 'Tap to add a copy or a star, without opening the details',
   'deck.filter.stars': 'Stars',

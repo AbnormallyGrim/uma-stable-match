@@ -314,11 +314,10 @@ describe('DeckCollectionPage', () => {
     expect(sr.querySelector('.type-icon')).toBeNull();
   });
 
-  it('loads UmaDump files, skipping what the card list doesn’t have', async () => {
+  it('loads each tab’s own UmaDump file, skipping what the card list doesn’t have', async () => {
     stubServer();
     render(DeckCollectionPage);
-    const input = await screen.findByLabelText(/Drag & drop files here/);
-    await fireEvent.change(input, {
+    await fireEvent.change(await screen.findByLabelText(/Drop your support_card_data\.json/), {
       target: {
         files: [
           file('support_card_data.json', [
@@ -326,19 +325,37 @@ describe('DeckCollectionPage', () => {
             { support_card_id: 99999, limit_break_count: 0, extra_data: { level: 1 } },
           ]),
           file('card_data.json', [{ card_id: 100101, rarity: 4 }]),
-          file('trained_chara_data.json', [{ trained_chara_id: 7, card_id: 100101 }]),
         ],
       },
     });
     expect(await screen.findByText('Loaded 1 support card.')).toBeInTheDocument();
-    const listed = within(screen.getByRole('region', { name: 'Upload your collection' }))
+    expect(screen.getByText(/Skipped 1 entry/)).toBeInTheDocument();
+    expect(screen.getByText('Skipped card_data.json: not for this tab.')).toBeInTheDocument();
+    const listed = within(screen.getByRole('region', { name: 'Upload' }))
       .getAllByRole('listitem')
       .map((item) => item.textContent?.replace(/\s+/g, ' ').trim());
-    expect(listed).toHaveLength(3);
     expect(listed[0]).toMatch(/^support_card_data\.json \d+\.\d KB$/);
-    expect(screen.getByText('Loaded 1 trainee.')).toBeInTheDocument();
-    expect(screen.getByText(/Kept 1 trained uma for this browser session/)).toBeInTheDocument();
-    expect(screen.getByText(/Skipped 1 entry/)).toBeInTheDocument();
+    expect(loadCollection(sessionStorage).outfits).toEqual([]);
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Trainees' }));
+    await fireEvent.change(screen.getByLabelText(/Drop your card_data\.json/), {
+      target: { files: [file('card_data.json', [{ card_id: 100101, rarity: 4 }])] },
+    });
+    expect(await screen.findByText('Loaded 1 trainee.')).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Veterans' }));
+    expect(screen.getByText('No veterans yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Vote on the wishlist/ })).toHaveAttribute(
+      'href',
+      '/wishlist',
+    );
+    await fireEvent.change(screen.getByLabelText(/Drop your trained_chara_data\.json/), {
+      target: {
+        files: [file('trained_chara_data.json', [{ trained_chara_id: 7, card_id: 100101 }])],
+      },
+    });
+    expect(await screen.findByText('Read 1 veteran.')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Veterans' })).toHaveTextContent('1');
     expect(loadCollection(sessionStorage)).toEqual({
       cards: [{ id: 30001, limit_break: 4, level: 50 }],
       outfits: [{ id: 100101, stars: 4 }],
@@ -347,10 +364,65 @@ describe('DeckCollectionPage', () => {
     expect(sessionStorage.getItem(COLLECTION_KEY)).not.toContain('trained');
   });
 
+  it('turns away a file for another tab, and offers to go there', async () => {
+    stubServer();
+    render(DeckCollectionPage);
+    await fireEvent.change(await screen.findByLabelText(/Drop your support_card_data\.json/), {
+      target: {
+        files: [file('trained_chara_data.json', [{ trained_chara_id: 7, card_id: 100101 }])],
+      },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'trained_chara_data.json holds your veterans. It goes on the Veterans tab.',
+    );
+    expect(loadTrained(sessionStorage)).toEqual([]);
+    await fireEvent.click(screen.getByRole('button', { name: 'Go to Veterans' }));
+    expect(screen.getByRole('tab', { name: 'Veterans' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('turns away any other file, and explains which one the tab takes', async () => {
+    stubServer();
+    render(DeckCollectionPage);
+    await fireEvent.change(await screen.findByLabelText(/Drop your support_card_data\.json/), {
+      target: { files: [file('event_data.json', [])] },
+    });
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      'event_data.json isn’t used here. This tab takes support_card_data.json from UmaDump’s folder.',
+    );
+    await fireEvent.click(within(alert).getByRole('button', { name: 'Which file?' }));
+    const dialog = screen.getByRole('dialog', { name: 'Which UmaDump file goes here?' });
+    expect(within(dialog).getByText('This tab').closest('tr')).toHaveTextContent(
+      'support_card_data.json',
+    );
+    expect(within(dialog).getByText('event_data.json').closest('tr')).toHaveTextContent('Not used');
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Go to Trainees' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Trainees' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('moves between tabs with the arrow keys, with no line above the grid', async () => {
+    stubServer();
+    render(DeckCollectionPage);
+    const cards = await screen.findByRole('tab', { name: 'Support cards' });
+    expect(screen.getByRole('heading', { level: 1, name: 'My Collection' })).toBeInTheDocument();
+    expect(screen.queryByText(/Tap a card/)).toBeNull();
+    expect(screen.queryByText(/\d+ support cards?$/)).toBeNull();
+    cards.focus();
+    await fireEvent.keyDown(cards, { key: 'ArrowLeft' });
+    const veterans = screen.getByRole('tab', { name: 'Veterans' });
+    expect(veterans).toHaveAttribute('aria-selected', 'true');
+    expect(veterans).toHaveFocus();
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Veterans');
+    await fireEvent.keyDown(veterans, { key: 'Home' });
+    expect(cards).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('loads nothing from a broken file and says which one', async () => {
     stubServer();
     render(DeckCollectionPage);
-    const input = await screen.findByLabelText(/Drag & drop files here/);
+    const input = await screen.findByLabelText(/Drop your support_card_data\.json/);
     await fireEvent.change(input, {
       target: { files: [file('support_card_data.json', '{ not json')] },
     });
@@ -405,7 +477,7 @@ describe('DeckCollectionPage', () => {
   it('opens a trainee’s dialog with her stats, aptitudes and skills, and steps her stars', async () => {
     stubServer();
     render(DeckCollectionPage);
-    await fireEvent.click(await screen.findByRole('radio', { name: 'Trainees' }));
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Trainees' }));
     await fireEvent.click(
       screen.getByRole('button', { name: /Example Star \[Plain Outfit\]: Not owned/ }),
     );
@@ -443,7 +515,7 @@ describe('DeckCollectionPage', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(card).toHaveAccessibleName(/SSR: LB1/);
 
-    await fireEvent.click(screen.getByRole('radio', { name: 'Trainees' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Trainees' }));
     const trainee = screen.getByRole('button', { name: /Plain Outfit\]: Not owned/ });
     await fireEvent.click(trainee);
     expect(trainee).toHaveAccessibleName(/3★/);
@@ -453,7 +525,7 @@ describe('DeckCollectionPage', () => {
   it('filters trainees by starting stars, running style and aptitude', async () => {
     stubServer();
     render(DeckCollectionPage);
-    await fireEvent.click(await screen.findByRole('radio', { name: 'Trainees' }));
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Trainees' }));
     const shown = () => screen.queryAllByRole('button', { name: /Plain Outfit\]/ }).length;
     expect(shown()).toBe(1);
     const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
@@ -492,7 +564,7 @@ describe('DeckCollectionPage', () => {
     expect((await axe.run(document.body, { rules })).violations.map((v) => v.id)).toEqual([]);
     unmount();
     render(DeckCollectionPage);
-    await fireEvent.click(await screen.findByRole('radio', { name: 'Trainees' }));
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Trainees' }));
     await fireEvent.click(screen.getByRole('button', { name: /Plain Outfit\]/ }));
     expect((await axe.run(document.body, { rules })).violations.map((v) => v.id)).toEqual([]);
   });

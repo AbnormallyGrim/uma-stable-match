@@ -32,13 +32,6 @@ export interface TrainedUma {
   lineage: { parent: Ancestor; grandparents: Ancestor[] };
 }
 
-/** What a set of UmaDump files held. A part is `null` when its file wasn't given. */
-export interface UmaDump {
-  cards: OwnedCard[] | null;
-  outfits: OwnedOutfit[] | null;
-  trained: TrainedUma[] | null;
-}
-
 /** A file that couldn't be read. */
 export class UmaDumpError extends Error {
   readonly file: UmaDumpFile;
@@ -137,21 +130,36 @@ export function readTrained(json: string): TrainedUma[] {
   });
 }
 
+/** The collection page's tabs. */
+export type CollectionTab = 'cards' | 'outfits' | 'veterans';
+
+/** The UmaDump file each tab reads; a tab reads no other. */
+export const TAB_FILES: Record<CollectionTab, UmaDumpFile> = {
+  cards: 'support_card_data.json',
+  outfits: 'card_data.json',
+  veterans: 'trained_chara_data.json',
+};
+
 /**
- * Reads the UmaDump files among `files`, by name. Other files are ignored. Throws `UmaDumpError`
- * for the first file that can't be read.
+ * What a tab does with the files dropped on it: reads the one it takes (skipping the rest), or says
+ * where a single file belongs, that it isn't used, or that none of several is its file.
  */
-export function readUmaDump(files: { name: string; text: string }[]): UmaDump {
-  const found = new Map(files.filter((f) => isUmaDumpFile(f.name)).map((f) => [f.name, f.text]));
-  const read = <T>(name: UmaDumpFile, reader: (json: string) => T): T | null => {
-    const text = found.get(name);
-    return text === undefined ? null : reader(text);
-  };
-  return {
-    cards: read('support_card_data.json', readCards),
-    outfits: read('card_data.json', readOutfits),
-    trained: read('trained_chara_data.json', readTrained),
-  };
+export type FileChoice =
+  | { kind: 'read'; index: number; skipped: string[] }
+  | { kind: 'elsewhere'; name: string; tab: CollectionTab }
+  | { kind: 'unused'; name: string }
+  | { kind: 'none' };
+
+/** Picks the file `tab` reads among the dropped files' `names`, by name alone. */
+export function chooseFile(tab: CollectionTab, names: string[]): FileChoice {
+  const index = names.indexOf(TAB_FILES[tab]);
+  if (index >= 0) {
+    return { kind: 'read', index, skipped: names.filter((_, i) => i !== index) };
+  }
+  if (names.length !== 1) return { kind: 'none' };
+  const name = names[0]!;
+  const other = (Object.keys(TAB_FILES) as CollectionTab[]).find((t) => TAB_FILES[t] === name);
+  return other ? { kind: 'elsewhere', name, tab: other } : { kind: 'unused', name };
 }
 
 /** Where trained umas are kept: session storage, dropped when the browser session ends. */
