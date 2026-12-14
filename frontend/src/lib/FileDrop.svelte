@@ -1,7 +1,8 @@
 <!--
   @component
   A drop zone for files on a frosted glass panel: drop files on it, or click it (or press Enter or
-  Space on its button) to pick them. Lists the files last given, by name and size.
+  Space on its button) to pick them. Lists the files last given, by name and size. Given `file`, it
+  asks for that file by name.
 -->
 
 <script lang="ts">
@@ -18,13 +19,30 @@
     onfiles: (files: File[]) => void;
     /** Small, without its own panel: for a sidebar that is already glass. */
     compact?: boolean;
+    /** The one file it asks for, by name. */
+    file?: string;
     /** A link under the drop zone, such as where to get the files; opens in a new tab. */
     link?: { href: string; label: string };
+    /** More under the drop zone, before the link, such as a help button. */
+    actions?: Snippet;
     /** What the page says about the last files, under the list. */
     children?: Snippet;
   }
 
-  let { id, heading, accept, onfiles, compact = false, link, children }: Props = $props();
+  let {
+    id,
+    heading,
+    accept,
+    onfiles,
+    compact = false,
+    file,
+    link,
+    actions,
+    children,
+  }: Props = $props();
+
+  /** The drop text around the file's name, so the name can be drawn as a file. */
+  const around = $derived(file ? t('fileDrop.dropFile', { file: '\u0000' }).split('\u0000') : []);
 
   let dragging = $state(false);
   let files = $state<{ name: string; size: number }[]>([]);
@@ -78,7 +96,27 @@
       <path d="M14 34h-1a9 9 0 0 1-1.5-17.9A12 12 0 0 1 35 14a8 8 0 0 1 1 16h-2" />
       <path d="M24 40V22m-7 7 7-7 7 7" />
     </svg>
-    <span class="drop">{t('fileDrop.drop')}</span>
+    {#if file}
+      <span class="drop">
+        {around[0]}
+        <span class="file-name">
+          <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 1.5h5l3.5 3.5v9.5h-8.5zM9 1.5V5h3.5" />
+          </svg>{file}
+        </span>{around[1]}
+      </span>
+    {:else}
+      <span class="drop">{t('fileDrop.drop')}</span>
+    {/if}
     <span class="or">{t('fileDrop.or')}</span>
     <span class="browse">{t('fileDrop.browse')}</span>
     <input
@@ -93,24 +131,27 @@
     />
   </label>
 
-  {#if link}
+  {#if link || actions}
     <div class="link-row">
-      <a class="link" href={link.href} target="_blank" rel="noopener noreferrer">
-        {link.label}
-        <svg
-          viewBox="0 0 16 16"
-          width="14"
-          height="14"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M9 2.5h4.5V7M13.5 2.5 7 9M12 10v3.5H2.5V4H6" />
-        </svg>
-      </a>
+      {@render actions?.()}
+      {#if link}
+        <a class="link" href={link.href} target="_blank" rel="noopener noreferrer">
+          {link.label}
+          <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 2.5h4.5V7M13.5 2.5 7 9M12 10v3.5H2.5V4H6" />
+          </svg>
+        </a>
+      {/if}
     </div>
   {/if}
 
@@ -261,7 +302,30 @@
 
   .link-row {
     display: flex;
+    gap: 8px;
+    align-items: center;
     justify-content: flex-end;
+    margin-top: 12px;
+  }
+
+  /* The file asked for, as UmaDump names it. */
+  .file-name {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    max-width: 100%;
+    padding: 1px 8px;
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.85em;
+    background: var(--glass-strong);
+    border: 1px solid var(--glass-edge);
+    border-radius: 8px;
+  }
+
+  .file-name svg {
+    flex: none;
+    color: var(--accent);
   }
 
   /* The same glass as the "Browse files" pill. */
@@ -269,7 +333,6 @@
     display: inline-flex;
     gap: 6px;
     align-items: center;
-    margin-top: 12px;
     padding: 6px 14px;
     color: var(--text);
     font-size: 0.875rem;

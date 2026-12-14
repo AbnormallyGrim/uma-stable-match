@@ -1,8 +1,10 @@
 <!--
   @component
-  The Deck Planner's collection page: load UmaDump's files or enter cards by hand. Signed in, the
-  collection is saved to the account a moment after each change; signed out, it's kept for this
-  browser session only, like trained umas. Shown only while the server offers the Deck Planner.
+  The Deck Planner's "My Collection" page: support cards, trainees and veterans, each tab loading
+  its own UmaDump file (cards and trainees can also be entered by hand). Signed in, cards and
+  trainees are saved to the account a moment after each change; signed out, they're kept for this
+  browser session only. Veterans are always kept for this browser session only. Shown only while
+  the server offers the Deck Planner.
 -->
 
 <script lang="ts">
@@ -29,7 +31,7 @@
   import NavBar from './NavBar.svelte';
   import ReleaseNotes from './ReleaseNotes.svelte';
   import { hasUnseenRelease, markReleaseSeen, RELEASES } from './releases';
-  import { DECK_COLLECTION_PATH, LOGIN_PATH } from './route';
+  import { DECK_COLLECTION_PATH, LOGIN_PATH, WISHLIST_PATH } from './route';
   import {
     deleteFromAccount,
     fetchSavedCollection,
@@ -37,7 +39,19 @@
     saveToAccount,
   } from './saved-collection';
   import SiteFooter from './SiteFooter.svelte';
-  import { readUmaDump, saveTrained, UMADUMP_URL, UmaDumpError } from './umadump';
+  import {
+    chooseFile,
+    loadTrained,
+    readCards,
+    readOutfits,
+    readTrained,
+    saveTrained,
+    TAB_FILES,
+    UMADUMP_URL,
+    UmaDumpError,
+    type CollectionTab,
+  } from './umadump';
+  import UmaDumpFilesDialog from './UmaDumpFilesDialog.svelte';
 
   const storage = typeof localStorage === 'undefined' ? undefined : localStorage;
   const session = sessionStorageOrNone();
@@ -75,8 +89,21 @@
   >({ place: 'session', signedOut: false });
   /** Saved entries the card list no longer accepts, dropped when the collection was read. */
   let dropped = $state(0);
-  /** What the last import did, as lines to show, and whether it failed. */
-  let report = $state<{ failed: boolean; lines: string[] } | null>(null);
+  let tab = $state<CollectionTab>('cards');
+  /** How many veterans this browser session keeps. */
+  let veteranCount = $state(loadTrained(session).length);
+  /** Whether the "Which file?" dialog is open. */
+  let whichOpen = $state(false);
+  /**
+   * What the last import on a tab did, as lines to show, whether it failed, and a button to offer:
+   * the tab the file belongs on, or "Which file?".
+   */
+  let report = $state<{
+    tab: CollectionTab;
+    failed: boolean;
+    lines: string[];
+    offer?: CollectionTab | 'which';
+  } | null>(null);
 
   let loads: AbortController | null = null;
 
@@ -262,40 +289,79 @@
     void readAccount(pool.pool, loads.signal);
   }
 
-  async function importFiles(files: FileList | File[] | null) {
-    if (pool.phase !== 'ready' || !files || files.length === 0) return;
-    const read = await Promise.all(
-      [...files].map(async (file) => ({ name: file.name, text: await file.text() })),
+  /** Reads the file this tab takes among `files`, or says why there's none. */
+  async function importFiles(on: CollectionTab, files: File[]) {
+    if (pool.phase !== 'ready' || files.length === 0) return;
+    const found = pool.pool;
+    const choice = chooseFile(
+      on,
+      files.map((f) => f.name),
     );
-    let dump;
+    const wanted = TAB_FILES[on];
+    if (choice.kind === 'elsewhere') {
+      const lines = [
+        t('deck.import.elsewhere', {
+          file: choice.name,
+          holds: t(`deck.import.noun.${choice.tab}`),
+          tab: t(`deck.tab.${choice.tab}`),
+        }),
+      ];
+      report = { tab: on, failed: true, lines, offer: choice.tab };
+      return;
+    }
+    if (choice.kind !== 'read') {
+      const line =
+        choice.kind === 'unused'
+          ? t('deck.import.unused', { file: choice.name, wanted })
+          : t('deck.import.noneHere', { wanted });
+      report = { tab: on, failed: true, lines: [line], offer: 'which' };
+      return;
+    }
+    const text = await files[choice.index]!.text();
+    const lines: string[] = [];
     try {
-      dump = readUmaDump(read);
+      if (on === 'veterans') {
+        const trained = readTrained(text);
+        saveTrained(session, trained);
+        veteranCount = trained.length;
+        lines.push(t('deck.import.trained', { n: trained.length }));
+      } else {
+        const checked = checkCollection(
+          on === 'cards'
+            ? { cards: readCards(text), outfits: collection.outfits }
+            : { cards: collection.cards, outfits: readOutfits(text) },
+          found,
+        );
+        update(checked.collection);
+        lines.push(
+          on === 'cards'
+            ? t('deck.import.cards', { n: checked.collection.cards.length })
+            : t('deck.import.outfits', { n: checked.collection.outfits.length }),
+        );
+        if (checked.problems.length > 0) {
+          lines.push(t('deck.import.skipped', { n: checked.problems.length }));
+        }
+      }
     } catch (error) {
       if (!(error instanceof UmaDumpError)) throw error;
-      report = { failed: true, lines: [t(`deck.import.${error.reason}`, { file: error.file })] };
+      report = {
+        tab: on,
+        failed: true,
+        lines: [t(`deck.import.${error.reason}`, { file: error.file })],
+      };
       return;
     }
-    if (!dump.cards && !dump.outfits && !dump.trained) {
-      report = { failed: true, lines: [t('deck.import.noFiles')] };
-      return;
+    if (choice.skipped.length > 0) {
+      lines.push(t('deck.import.skippedFiles', { files: choice.skipped.join(', ') }));
     }
-    const checked = checkCollection(
-      { cards: dump.cards ?? collection.cards, outfits: dump.outfits ?? collection.outfits },
-      pool.pool,
-    );
-    update(checked.collection);
-    const lines: string[] = [];
-    if (dump.cards) lines.push(t('deck.import.cards', { n: checked.collection.cards.length }));
-    if (dump.outfits)
-      lines.push(t('deck.import.outfits', { n: checked.collection.outfits.length }));
-    if (dump.trained) {
-      saveTrained(session, dump.trained);
-      lines.push(t('deck.import.trained', { n: dump.trained.length }));
-    }
-    if (checked.problems.length > 0) {
-      lines.push(t('deck.import.skipped', { n: checked.problems.length }));
-    }
-    report = { failed: false, lines };
+    report = { tab: on, failed: false, lines };
+  }
+
+  /** Switches tab, from a report's button or the "Which file?" dialog. */
+  function goTo(next: CollectionTab) {
+    tab = next;
+    whichOpen = false;
+    report = null;
   }
 
   $effect(() => {
@@ -353,47 +419,75 @@
         <button type="button" onclick={retryRead}>{t('deck.pool.retry')}</button>
       </div>
     {:else}
-      <CollectionEditor pool={pool.pool} {collection} onchange={update}>
+      <CollectionEditor
+        pool={pool.pool}
+        {collection}
+        onchange={update}
+        heading={t('deck.collection.heading')}
+        bind:tab
+        {veteranCount}
+      >
         {#snippet top()}
-          <header class="side-intro">
-            <h1>{t('deck.collection.heading')}</h1>
-            <p>{t('deck.collection.intro')}</p>
-          </header>
-          <dl class="counts">
-            <div>
-              <dd>{collection.cards.length}</dd>
-              <dt>{t('deck.count.cards')}</dt>
-            </div>
-            <div>
-              <dd>{collection.cards.filter((c) => c.limit_break === MAX_LIMIT_BREAK).length}</dd>
-              <dt>{t('deck.count.mlb')}</dt>
-            </div>
-            <div>
-              <dd>{collection.outfits.length}</dd>
-              <dt>{t('deck.count.outfits')}</dt>
-            </div>
-          </dl>
-          <FileDrop
-            id="import-heading"
-            heading={t('deck.import.heading')}
-            accept=".json,application/json"
-            compact
-            link={{ href: UMADUMP_URL, label: t('deck.import.get') }}
-            onfiles={(files) => void importFiles(files)}
-          >
-            {#if report}
-              <div
-                class="report"
-                class:failed={report.failed}
-                role={report.failed ? 'alert' : 'status'}
-              >
-                {#each report.lines as line, i (i)}
-                  <p>{line}</p>
-                {/each}
+          {#if tab !== 'veterans'}
+            <dl class="counts">
+              <div>
+                <dd>{collection.cards.length}</dd>
+                <dt>{t('deck.count.cards')}</dt>
               </div>
-            {/if}
-          </FileDrop>
-          {#if sync.place === 'account'}
+              <div>
+                <dd>{collection.cards.filter((c) => c.limit_break === MAX_LIMIT_BREAK).length}</dd>
+                <dt>{t('deck.count.mlb')}</dt>
+              </div>
+              <div>
+                <dd>{collection.outfits.length}</dd>
+                <dt>{t('deck.count.outfits')}</dt>
+              </div>
+            </dl>
+          {/if}
+          {#key tab}
+            <FileDrop
+              id="import-heading"
+              heading={t('deck.import.heading')}
+              accept=".json,application/json"
+              compact
+              file={TAB_FILES[tab]}
+              link={{ href: UMADUMP_URL, label: t('deck.import.get') }}
+              onfiles={(files) => void importFiles(tab, files)}
+            >
+              {#snippet actions()}
+                <button type="button" class="linkish" onclick={() => (whichOpen = true)}>
+                  {t('deck.import.which')}
+                </button>
+              {/snippet}
+              {#if report && report.tab === tab}
+                <div
+                  class="report"
+                  class:failed={report.failed}
+                  role={report.failed ? 'alert' : 'status'}
+                >
+                  {#each report.lines as line, i (i)}
+                    <p>{line}</p>
+                  {/each}
+                  {#if report.offer === 'which'}
+                    <button type="button" class="linkish" onclick={() => (whichOpen = true)}>
+                      {t('deck.import.which')}
+                    </button>
+                  {:else if report.offer}
+                    {@const to = report.offer}
+                    <button type="button" class="linkish" onclick={() => goTo(to)}>
+                      {t('deck.import.goto', { tab: t(`deck.tab.${to}`) })}
+                    </button>
+                  {/if}
+                </div>
+              {/if}
+            </FileDrop>
+          {/key}
+          {#if tab === 'veterans'}
+            <p class="note">
+              {t('deck.veterans.session')}
+              <a href={WISHLIST_PATH}>{t('deck.veterans.poll')}</a>
+            </p>
+          {:else if sync.place === 'account'}
             {#if sync.phase === 'failed'}
               <div class="report failed sync" role="alert">
                 <p>{t('deck.account.failed')}</p>
@@ -419,8 +513,18 @@
             <p class="report failed" role="alert">{t('deck.saveFailed')}</p>
           {/if}
         {/snippet}
+        {#snippet veterans()}
+          {#if veteranCount === 0}
+            <div class="empty glass">
+              <h2>{t('deck.veterans.empty')}</h2>
+              <p>{t('deck.veterans.emptyHint', { file: TAB_FILES.veterans })}</p>
+            </div>
+          {:else}
+            <p class="status" role="status">{t('deck.veterans.kept', { n: veteranCount })}</p>
+          {/if}
+        {/snippet}
         {#snippet bottom()}
-          {#if collection.cards.length > 0 || collection.outfits.length > 0}
+          {#if tab !== 'veterans' && (collection.cards.length > 0 || collection.outfits.length > 0)}
             <button type="button" class="clear glass" onclick={() => void clear()}>
               {t('deck.clear')}
             </button>
@@ -432,6 +536,10 @@
 </main>
 
 <SiteFooter />
+
+{#if whichOpen}
+  <UmaDumpFilesDialog {tab} ongoto={goTo} onclose={() => (whichOpen = false)} />
+{/if}
 
 {#if readingReleases}
   <ReleaseNotes releases={RELEASES} onclose={() => (readingReleases = false)} />
@@ -461,15 +569,51 @@
     font-size: 1.05rem;
   }
 
-  .side-intro h1 {
-    margin-bottom: 4px;
-    font-size: 1.5rem;
+  /* Veterans aren't stored: said in blue, apart from the gold of saving. */
+  .note {
+    margin: 0;
+    padding: 10px 12px;
+    color: var(--text-2);
+    font-size: 0.85rem;
+    line-height: 1.45;
+    background: color-mix(in srgb, #4752c4 10%, var(--glass));
+    border: 1px solid color-mix(in srgb, #4752c4 35%, transparent);
+    border-radius: 14px;
   }
 
-  .side-intro p {
+  .note a {
+    display: block;
+    margin-top: 4px;
+    font-weight: 600;
+  }
+
+  .empty {
+    max-width: 560px;
+    margin: 40px auto;
+    padding: 28px;
+    text-align: center;
+    border-radius: 24px;
+  }
+
+  .empty h2 {
+    margin: 0 0 6px;
+  }
+
+  .empty p {
     margin: 0;
     color: var(--text-2);
-    font-size: 0.9rem;
+  }
+
+  .linkish {
+    padding: 0;
+    color: var(--accent);
+    font-weight: 600;
+    background: none;
+    border: 0;
+  }
+
+  .linkish:hover {
+    text-decoration: underline;
   }
 
   .counts {

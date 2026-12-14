@@ -7,7 +7,7 @@ import {
   readCards,
   readOutfits,
   readTrained,
-  readUmaDump,
+  chooseFile,
   saveTrained,
   UmaDumpError,
 } from './umadump';
@@ -98,13 +98,27 @@ describe('UmaDump files', () => {
   });
 });
 
-describe('readUmaDump', () => {
-  it('reads the files it knows by name and leaves out the rest', () => {
-    const dump = readUmaDump([
-      { name: 'card_data.json', text: outfits },
-      { name: 'race_history.json', text: 'not read' },
-    ]);
-    expect(dump).toEqual({ cards: null, outfits: [{ id: 100101, stars: 4 }], trained: null });
+describe('chooseFile', () => {
+  it('reads the tab’s own file among several, skipping the rest', () => {
+    expect(
+      chooseFile('outfits', ['support_card_data.json', 'card_data.json', 'notes.txt']),
+    ).toEqual({ kind: 'read', index: 1, skipped: ['support_card_data.json', 'notes.txt'] });
+  });
+
+  it('names the tab a single file belongs on, or says it isn’t used', () => {
+    expect(chooseFile('cards', ['trained_chara_data.json'])).toEqual({
+      kind: 'elsewhere',
+      name: 'trained_chara_data.json',
+      tab: 'veterans',
+    });
+    expect(chooseFile('cards', ['event_data.json'])).toEqual({
+      kind: 'unused',
+      name: 'event_data.json',
+    });
+  });
+
+  it('turns away several files when none is the tab’s', () => {
+    expect(chooseFile('veterans', ['card_data.json', 'event_data.json'])).toEqual({ kind: 'none' });
   });
 });
 
