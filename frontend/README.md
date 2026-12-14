@@ -109,6 +109,7 @@ src/lib/BrandLogo.svelte      The logo, in the version for the current theme
 src/lib/api.ts                Typed API client
 src/lib/features.ts           Switches on Japanese and analytics from the server's features, on every page
 src/lib/human.ts              The human check: Turnstile challenge and API token
+src/lib/deck-setup.ts         A deck plan's setup in the browser session, the deck request, the CM list and deck errors
 src/lib/search.ts             Search validation, URL parameters and "remember me"
 src/lib/format.ts             Number, rank trend, label and time formatting
 src/lib/Results.svelte        Results view: summary, top picks, notes and top results
@@ -680,6 +681,16 @@ Only these fields are read; the rest of each file (player IDs, race results, tit
 | | `succession_chara_array[]`: `position_id`, `card_id`, `factor_info_array` | Her parents (10, 20) and theirs (11 and 12 under 10, 21 and 22 under 20). A `card_id` of 0 is an empty slot |
 
 Veterans are stripped to those fields as they're read (`readVeterans`): race results, titles, epithets, memos, player IDs and everything else are dropped before anything is stored. They're kept in `sessionStorage` under `uma-stable-match:deck-veterans`, so they're gone when the browser session ends, and never saved with the collection or to the account; trained umas an older version kept under `uma-stable-match:deck-trained` are forgotten. A veteran missing one of the whole-number fields above makes the file `incomplete`. A file that isn't JSON, isn't in UmaDump's format, or has a card without `extra_data.level` (every owned card has one) loads nothing, and the page names the file and asks for it to be saved again.
+
+### Deck setup
+
+`src/lib/deck-setup.ts` holds what the setup and deck page will ask for; the page itself isn't built yet.
+
+- **The setup** (`DeckSetup`): the trainee's outfit and stars, the scenario, what she's training for, and up to two parents, each with up to two grandparents and the veteran it came from, if any. The goal is a CM (the CM, running style and an optional role: runaway, front runners only, or debuffer), Team Trials (race and running style) or her own stats (a statline, running style, distance and surface). It's kept in `sessionStorage` under `uma-stable-match:deck-setup`, like the veterans it's picked from, and forgotten on sign-out with the rest (`forgetDeckPlannerSession`). A setup that can't be read starts over.
+- **The request** (`deckRequest`): the setup and the collection in the deck request's format, or the list of what's still missing (`trainee`, `scenario`, `cm`, `runaway-style`, or `team-trials`, which can't be built for yet).
+- **Calls**: `fetchCms()` reads [`GET /api/v1/cms`](../backend/server/README.md#deck-requests) and `buildDeck()` posts to `POST /api/v1/deck`, both through the [human check](#human-check) (`getChecked` and `postChecked` in `api.ts`). A deck gets 30 seconds, past the server's 25.
+- **Errors** (`describeDeckError`): 422 means the setup can't be used, and `deckProblems()` gives the problems from its body; 429 too many requests; 503 not ready yet; 504 took too long; any other status the Deck Planner is unavailable. Network, timeout and human check failures read as elsewhere.
+- **The deck** (`Deck`): a card's `reasons`, `assumptions` and `not_modelled` arrive as codes with numbers (`{"code": "adds_stat", "stat": "speed", "amount": 313}`), which the page words in each language.
 
 ## Language
 

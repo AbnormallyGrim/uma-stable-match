@@ -174,14 +174,15 @@ export interface RecommendationQuery {
 export type ApiErrorKind = 'http' | 'network' | 'timeout' | 'invalid-response' | 'human-check';
 
 /**
- * A failed API request. `status`, `retryAfter` (seconds) and the server's `code`, when it sent
- * one, are set for `http` errors.
+ * A failed API request. `status`, `retryAfter` (seconds), the server's `code`, when it sent one,
+ * and its JSON `body` are set for `http` errors.
  */
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status: number | null;
   readonly retryAfter: number | null;
   readonly code: string | null;
+  readonly body: unknown;
 
   constructor(
     kind: ApiErrorKind,
@@ -189,6 +190,7 @@ export class ApiError extends Error {
     status: number | null = null,
     retryAfter: number | null = null,
     code: string | null = null,
+    body: unknown = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -196,6 +198,7 @@ export class ApiError extends Error {
     this.status = status;
     this.retryAfter = retryAfter;
     this.code = code;
+    this.body = body;
   }
 }
 
@@ -293,23 +296,45 @@ export async function fetchClubCompare(
   return getChecked(`/api/v1/clubs/${encodeURIComponent(circleId)}/compare?${params}`, options);
 }
 
-// Fetches a path that needs the human check's token when `options.human` is given. If no check
-// has passed lately, runs one first rather than learning of it from a 401. Otherwise tries with the
-// token in hand, if any, since the browser also sends the token cookie.
-async function getChecked<T>(path: string, options: RequestOptions): Promise<T> {
+/**
+ * Fetches a path that needs the human check's token when `options.human` is given. If no check
+ * has passed lately, runs one first rather than learning of it from a 401. Otherwise tries with the
+ * token in hand, if any, since the browser also sends the token cookie. Throws `ApiError`.
+ */
+export async function getChecked<T>(path: string, options: RequestOptions): Promise<T> {
+  return requestChecked<T>(path, null, options);
+}
+
+/**
+ * `POST`s `body` as JSON to a path that needs the human check's token when `options.human` is
+ * given, and reads the JSON answer. Throws `ApiError`, or the caller's abort error.
+ */
+export async function postChecked<T>(
+  path: string,
+  body: unknown,
+  options: RequestOptions,
+): Promise<T> {
+  return requestChecked<T>(path, { body: JSON.stringify(body) }, options);
+}
+
+async function requestChecked<T>(
+  path: string,
+  post: { body: string } | null,
+  options: RequestOptions,
+): Promise<T> {
   const { human } = options;
   if (human && !human.verified()) {
-    return getJson<T>(path, options, await human.token());
+    return requestJson<T>(path, post, options, await human.token());
   }
   try {
-    return await getJson<T>(path, options, human?.cached() ?? null);
+    return await requestJson<T>(path, post, options, human?.cached() ?? null);
   } catch (error) {
     if (!human || !(error instanceof ApiError) || error.status !== 401) {
       throw error;
     }
     // The token or cookie turned out invalid: run the check and try once more.
     human.invalidate();
-    return getJson<T>(path, options, await human.token());
+    return requestJson<T>(path, post, options, await human.token());
   }
 }
 
@@ -338,6 +363,16 @@ export async function getJson<T>(
   options: RequestOptions,
   token: string | null,
 ): Promise<T> {
+  return requestJson<T>(path, null, options, token);
+}
+
+// `GET`s, or `POST`s a JSON body, with a time limit, and reads the JSON answer.
+async function requestJson<T>(
+  path: string,
+  post: { body: string } | null,
+  options: RequestOptions,
+  token: string | null,
+): Promise<T> {
   options.signal?.throwIfAborted();
   const fetchFn = options.fetch ?? globalThis.fetch;
   const controller = new AbortController();
@@ -352,12 +387,15 @@ export async function getJson<T>(
   try {
     let response: Response;
     try {
-      response = await fetchFn(path, {
-        headers: token
-          ? { Accept: 'application/json', Authorization: `Bearer ${token}` }
-          : { Accept: 'application/json' },
-        signal: controller.signal,
-      });
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      if (post) headers['Content-Type'] = 'application/json';
+      response = await fetchFn(
+        path,
+        post
+          ? { method: 'POST', headers, body: post.body, signal: controller.signal }
+          : { headers, signal: controller.signal },
+      );
     } catch (error) {
       if (timedOut) {
         throw new ApiError('timeout', 'The server took too long to respond.');
@@ -392,7 +430,7 @@ async function httpError(response: Response): Promise<ApiError> {
     body !== null && typeof body === 'object' && 'code' in body && typeof body.code === 'string'
       ? body.code
       : null;
-  return new ApiError('http', message, response.status, retryAfter(response), code);
+  return new ApiError('http', message, response.status, retryAfter(response), code, body);
 }
 
 /** The response's `Retry-After` in seconds, or `null` without a whole number of them. */

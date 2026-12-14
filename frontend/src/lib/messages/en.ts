@@ -1136,6 +1136,16 @@ export const en = {
   'deck.tiers.nextGain': ({ gain }: { gain: string }) => `${gain} score.`,
   'deck.tiers.nextFrom': ({ gain, effects }: { gain: string; effects: string }) =>
     `${gain} score, from ${effects}.`,
+  'deck.build.error.setup.title': 'This setup can’t be used',
+  'deck.build.error.setup.detail': 'Check the trainee, her parents and what she’s training for.',
+  'deck.build.error.busy.title': 'Too many decks at once',
+  'deck.build.error.busy.detail': 'Wait a minute and try again.',
+  'deck.build.error.notReady.title': 'The Deck Planner isn’t ready yet',
+  'deck.build.error.notReady.detail':
+    'It’s still loading the game data. Try again in a few minutes.',
+  'deck.build.error.timeout.title': 'Building the deck took too long',
+  'deck.build.error.unavailable.title': 'The Deck Planner isn’t available',
+  'deck.build.error.unavailable.detail': 'Try again later.',
 };
 
 /** The messages every language provides. */
