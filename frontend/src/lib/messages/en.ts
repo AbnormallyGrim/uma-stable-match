@@ -1237,6 +1237,30 @@ export const en = {
   'deck.setup.blocked.other': 'Same uma as the other parent',
   'deck.veteran.useAsParent': 'Use as a parent',
   'deck.veteran.useAsParentAbout': 'Opens Plan a deck with her as a parent.',
+  'deck.hand.source': 'Where the parent comes from',
+  'deck.hand.tabVeterans': 'My veterans',
+  'deck.hand.tabHand': 'A friend’s, by hand',
+  'deck.hand.about':
+    'For a friend’s veteran, which UmaDump can’t read. Pick her uma, then her sparks. Kept in this browser session only.',
+  'deck.hand.findUma': 'Find her uma',
+  'deck.hand.changeUma': 'Change uma',
+  'deck.hand.blue': 'Blue spark (one stat)',
+  'deck.hand.blueStars': 'Blue spark stars',
+  'deck.hand.pink': 'Pink spark (one aptitude)',
+  'deck.hand.pinkStars': 'Pink spark stars',
+  'deck.hand.green': 'Green spark (her unique skill)',
+  'deck.hand.white': 'White sparks (skills, races, scenarios)',
+  'deck.hand.none': 'None',
+  'deck.hand.findWhite': 'Add a white spark by name',
+  'deck.hand.addSpark': ({ name, stars }: { name: string; stars: string }) =>
+    `Add ${name} ${stars}`,
+  'deck.hand.removeSpark': ({ name }: { name: string }) => `Remove ${name}`,
+  'deck.hand.grandparents': 'Grandparents',
+  'deck.hand.grandparentsAbout': 'optional; add them for their sparks too',
+  'deck.hand.grandparent': ({ n }: { n: number }) => `Grandparent ${n}`,
+  'deck.hand.removeGrandparent': ({ n }: { n: number }) => `Remove grandparent ${n}`,
+  'deck.hand.use': ({ n }: { n: number }) => `Use as parent ${n}`,
+  'deck.hand.friend': 'Friend',
 };
 
 /** The messages every language provides. */

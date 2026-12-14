@@ -27,6 +27,7 @@
   } from './deck-setup';
   import { gapText, problemText } from './deck-setup-text';
   import Dropdown from './Dropdown.svelte';
+  import { toHandLineage } from './hand-parent';
   import ParentPicker from './ParentPicker.svelte';
   import RankBadge from './RankBadge.svelte';
   import { applyFeatures } from './features';
@@ -297,7 +298,11 @@
                       </span>
                     {/if}
                   </button>
-                  {#if vet}<span class="badge"><RankBadge rank={vet.rank} /></span>{/if}
+                  {#if vet}
+                    <span class="badge"><RankBadge rank={vet.rank} /></span>
+                  {:else if lineage.veteranId === null}
+                    <span class="badge friend">{t('deck.hand.friend')}</span>
+                  {/if}
                   <button
                     type="button"
                     class="x"
@@ -443,6 +448,9 @@
     {veterans}
     {setup}
     slot={pickingParent}
+    hand={setup.parents[pickingParent]?.veteranId === null
+      ? toHandLineage(setup.parents[pickingParent]!, data.pool)
+      : null}
     onpick={pickParent}
     onclose={() => (pickingParent = null)}
   />
@@ -580,6 +588,16 @@
     bottom: -6px;
     left: 50%;
     translate: -50% 0;
+  }
+
+  .badge.friend {
+    padding: 2px 8px;
+    color: var(--on-accent);
+    font-size: 0.7rem;
+    font-weight: 700;
+    white-space: nowrap;
+    background: var(--accent);
+    border-radius: 999px;
   }
 
   .x {

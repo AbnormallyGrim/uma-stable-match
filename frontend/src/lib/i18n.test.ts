@@ -107,6 +107,7 @@ const SAMPLE = {
   window: '2026-01-01',
   who: 'Parent 1',
   spark: 'Speed',
+  stars: '★★',
   g: 2,
 } as never;
 
