@@ -1193,7 +1193,78 @@ export const en = {
     'Team Trials decks can’t be built yet. Her race and style are kept for when they can.',
   'deck.setup.status': 'Before building',
   'deck.setup.ready': 'Ready to build.',
-  'deck.setup.buildSoon': 'Building the deck comes next.',
+  'deck.build.button': 'Build deck',
+  'deck.build.again': 'Build again',
+  'deck.build.building': 'Building your deck…',
+  'deck.build.stale': 'The setup changed since this deck was built.',
+  'deck.result.deck': 'Your deck',
+  'deck.result.borrowed': 'Borrowed',
+  'deck.result.card': ({ n, name, lb }: { n: number; name: string; lb: string }) =>
+    `${n}. ${name}, ${lb}`,
+  'deck.result.stats': 'Final stats',
+  'deck.result.statRow': ({
+    stat,
+    typical,
+    bad,
+    good,
+    aim,
+  }: {
+    stat: string;
+    typical: number;
+    bad: number;
+    good: number;
+    aim: number;
+  }) => `${stat}: ${typical} typical, ${bad} to ${good}; aim ${aim}`,
+  'deck.result.legend.typical': 'Typical',
+  'deck.result.legend.range': 'Bad to good inheritance',
+  'deck.result.legend.aim.cm': 'Aim: what the Champions Meeting’s top builds had',
+  'deck.result.legend.aim.own': 'Your target',
+  'deck.result.plan': 'Turn plan',
+  'deck.result.plan.turns': 'Turns on it',
+  'deck.result.plan.rainbow': 'Of those, friendship training',
+  'deck.result.plan.rests': 'Rests',
+  'deck.result.plan.skillPoints': 'Skill points',
+  'deck.result.plan.friendship': 'Friendship turns',
+  'deck.result.plan.row': ({
+    stat,
+    turns,
+    rainbow,
+  }: {
+    stat: string;
+    turns: number;
+    rainbow: number;
+  }) => `${stat}: ${turns} turns, ${rainbow} of them friendship training`,
+  'deck.result.why': 'Why these cards',
+  'deck.result.reason.adds_stat': ({ amount, stat }: { amount: number; stat: string }) =>
+    `+${amount} ${stat}`,
+  'deck.result.reason.saves_rests': ({ turns }: { turns: number }) =>
+    turns === 1 ? 'Saves 1 rest turn' : `Saves ${turns} rest turns`,
+  'deck.result.reason.rainbows': ({ share }: { share: string }) =>
+    `Friendship training on ${share} of its turns`,
+  'deck.result.reason.cm_skills': ({ count }: { count: number }) =>
+    count === 1
+      ? 'Can hint 1 of the Champions Meeting’s skills'
+      : `Can hint ${count} of the Champions Meeting’s skills`,
+  'deck.result.skills.cm': 'Skills to aim for',
+  'deck.result.skills.cmAbout': ({
+    builds,
+    course,
+    covered,
+    total,
+  }: {
+    builds: number;
+    course: string;
+    covered: number;
+    total: number;
+  }) =>
+    `Skills the ${builds} top builds in ${course} share. This deck can hint ${covered} of ${total}.`,
+  'deck.result.skills.weight': ({ share }: { share: string }) => `${share} of top builds have it`,
+  'deck.result.skills.chance': ({ share }: { share: string }) => `${share} hint chance`,
+  'deck.result.skills.noHint': 'No card hints it',
+  'deck.result.skills.all': ({ n }: { n: number }) => `Show all ${n}`,
+  'deck.result.skills.top': ({ n }: { n: number }) => `Show the top ${n}`,
+  'deck.result.skills.hints': 'Skills it can hint',
+  'deck.result.skills.none': 'No card in this deck hints a skill.',
   'deck.setup.gap.trainee': 'Pick a trainee.',
   'deck.setup.gap.scenario': 'Choose a scenario.',
   'deck.setup.gap.cm': 'Choose a Champions Meeting.',

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { account, refreshAccount } from './account.svelte';
 import { COLLECTION_KEY } from './collection';
 import { deckPlanner } from './deck-planner.svelte';
-import { CMS_PATH, DECK_SETUP_KEY, loadSetup } from './deck-setup';
+import { CMS_PATH, DECK_PATH, DECK_SETUP_KEY, loadSetup } from './deck-setup';
 import DeckSetupPage from './DeckSetupPage.svelte';
 import { rawCardPool } from './deck-test-data';
 import { saveVeterans, type Veteran } from './veterans';
@@ -72,8 +72,77 @@ const veteran = (id: number, outfitId: number, extra: Partial<Veteran> = {}): Ve
   ...extra,
 });
 
-function stubServer({ enabled = true, published = true } = {}) {
+const stats = (n: number) => ({
+  speed: n,
+  stamina: n - 300,
+  power: n - 200,
+  guts: n - 500,
+  wit: n - 400,
+});
+
+// A made-up deck answer: two cards, a CM with two skills.
+const DECK = {
+  version: 1,
+  revision: 'test',
+  deck: [
+    {
+      id: 30001,
+      limit_break: 4,
+      level: 50,
+      borrowed: false,
+      value_added: 10,
+      adds: { speed: 120, stamina: 0, power: 40, guts: 0, wit: 0 },
+      rainbow_share: 0.5,
+      reasons: [
+        { code: 'adds_stat', stat: 'speed', amount: 120 },
+        { code: 'rainbows', share: 0.5 },
+      ],
+    },
+    {
+      id: 20001,
+      limit_break: 2,
+      level: 40,
+      borrowed: true,
+      value_added: 5,
+      adds: { speed: 0, stamina: 0, power: 0, guts: 0, wit: 90 },
+      rainbow_share: 0,
+      reasons: [{ code: 'saves_rests', turns: 2 }, { code: 'borrowed' }],
+    },
+  ],
+  plan: {
+    trainings: { speed: 20, stamina: 5, power: 8, guts: 0, wit: 12 },
+    summer: { speed: 4, stamina: 0, power: 2, guts: 0, wit: 2 },
+    rainbow_turns: { speed: 9, stamina: 0, power: 2, guts: 0, wit: 3 },
+    rests: 6.4,
+    skill_points: 1200,
+  },
+  target: stats(1100),
+  final_stats: [
+    { name: 'bad', stats: stats(800) },
+    { name: 'typical', stats: stats(900) },
+    { name: 'good', stats: stats(1000) },
+  ],
+  hint_skills: [200011],
+  event_skills: [],
+  cm: {
+    cm_id: 'cm2',
+    course: 'Made-up Turf 2400m',
+    uma_builds: 0,
+    style_builds: 50,
+    skills: [
+      { id: 200011, weight: 0.8, chance: 0.7 },
+      { id: 200021, weight: 0.4, chance: 0 },
+    ],
+    skill_value: 3,
+  },
+  value: 100,
+  assumptions: [],
+  not_modelled: [],
+};
+
+function stubServer({ enabled = true, published = true, deck = json(DECK) as Response } = {}) {
   const fetch = vi.fn((path: string) => {
+    if (path === DECK_PATH) return Promise.resolve(deck);
     if (path === '/api/v1/features') return Promise.resolve(json({ deck_planner: enabled }));
     if (path === '/api/v1/auth/session') {
       return Promise.resolve(json({ error: 'not signed in' }, 401));
@@ -162,6 +231,74 @@ describe('DeckSetupPage', () => {
       scenarioId: 4,
       goal: { kind: 'cm', cmId: 'cm2', runningStyle: 'pace', role: null },
     });
+  });
+
+  async function readySetup(server: Parameters<typeof stubServer>[0] = {}) {
+    sessionStorage.setItem(
+      COLLECTION_KEY,
+      JSON.stringify({ cards: [], outfits: [{ id: 100101, stars: 4 }] }),
+    );
+    const fetch = stubServer(server);
+    render(DeckSetupPage);
+    await screen.findByRole('button', { name: /Made-up Turf 2400m/ });
+    await pickTrainee(/Example Star \[Plain Outfit\]: 4★/);
+    await chooseScenario('Pretend Series');
+    return fetch;
+  }
+
+  it('builds the deck and shows its cards, stats, plan, reasons and CM skills', async () => {
+    const fetch = await readySetup();
+    await fireEvent.click(within(await status()).getByRole('button', { name: 'Build deck' }));
+
+    const cards = await screen.findByRole('region', { name: 'Your deck' });
+    expect(
+      within(cards).getByRole('listitem', { name: '1. Example Star [Made Up Title], MLB' }),
+    ).toBeInTheDocument();
+    expect(within(cards).getByText('Borrowed')).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith(DECK_PATH, expect.objectContaining({ method: 'POST' }));
+
+    const finals = screen.getByRole('region', { name: 'Final stats' });
+    expect(
+      within(finals).getByRole('listitem', { name: 'Speed: 900 typical, 800 to 1000; aim 1100' }),
+    ).toBeInTheDocument();
+
+    const why = screen.getByRole('region', { name: 'Why these cards' });
+    expect(
+      within(why).getByText('+120 Speed · Friendship training on 50% of its turns'),
+    ).toBeInTheDocument();
+    expect(within(why).getByText('Saves 2 rest turns')).toBeInTheDocument();
+
+    const skills = screen.getByRole('region', { name: 'Skills to aim for' });
+    expect(within(skills).getByText('Pretend Straightaways')).toBeInTheDocument();
+    expect(within(skills).getByText('70% hint chance')).toBeInTheDocument();
+    expect(within(skills).getByText('No card hints it')).toBeInTheDocument();
+
+    // A fresh deck hides the status panel; changing the setup brings it back to build again.
+    expect(screen.queryByRole('region', { name: 'Before building' })).toBeNull();
+    const stars = screen.getByRole('group', { name: 'Her stars' });
+    await fireEvent.click(within(stars).getByRole('button', { name: 'One more' }));
+    const box = await status();
+    expect(
+      within(box).getByText('The setup changed since this deck was built.'),
+    ).toBeInTheDocument();
+    expect(within(box).getByRole('button', { name: 'Build again' })).toBeInTheDocument();
+  });
+
+  it('says why a deck couldn’t be built, with the server’s problems', async () => {
+    await readySetup({ deck: json({ problems: ['Made-up problem.'] }, 422) });
+    await fireEvent.click(within(await status()).getByRole('button', { name: 'Build deck' }));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('This setup can’t be used')).toBeInTheDocument();
+    expect(within(alert).getByText('Made-up problem.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Your deck' })).toBeNull();
+  });
+
+  it('has no accessibility problems axe can find in a built deck', async () => {
+    await readySetup();
+    await fireEvent.click(within(await status()).getByRole('button', { name: 'Build deck' }));
+    const result = (await screen.findByRole('region', { name: 'Your deck' })).parentElement!;
+    const results = await axe.run(result);
+    expect(results.violations).toEqual([]);
   });
 
   it('starts a trainee not owned at her starting stars and steps them up to 5', async () => {

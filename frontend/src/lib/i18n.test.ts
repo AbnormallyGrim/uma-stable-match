@@ -109,6 +109,18 @@ const SAMPLE = {
   spark: 'Speed',
   stars: '★★',
   g: 2,
+  typical: 900,
+  bad: 800,
+  good: 1000,
+  aim: 1100,
+  turns: 2,
+  rainbow: 3,
+  amount: 120,
+  share: '50%',
+  count: 2,
+  builds: 50,
+  course: 'Made-up Turf 2400m',
+  covered: 1,
 } as never;
 
 function text(message: unknown): string {
