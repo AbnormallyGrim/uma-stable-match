@@ -1,7 +1,7 @@
 <!--
   @component
   The Veterans tab's grid: a tile per veteran (portrait with her rank and lock, name, five stats,
-  and her blue, pink and green sparks), each opening her dialog.
+  and her blue, pink and green sparks), each opening her dialog, or with `onpick`, picking her.
 -->
 
 <script lang="ts">
@@ -15,9 +15,17 @@
     pool: CardPool;
     /** The veterans to show, in order. */
     veterans: Veteran[];
+    /** Picks a veteran instead of opening her dialog. */
+    onpick?: (veteran: Veteran) => void;
+    /** Why a veteran can't be picked, or `null` if she can. */
+    blocked?: (veteran: Veteran) => string | null;
+    /** Offers "Use as a parent" in her dialog. */
+    onparent?: (veteran: Veteran) => void;
+    /** Why a veteran can't be used as a parent, or `null` if she can. */
+    parentBlocked?: (veteran: Veteran) => string | null;
   }
 
-  let { pool, veterans }: Props = $props();
+  let { pool, veterans, onpick, blocked, onparent, parentBlocked }: Props = $props();
 
   const COLOURS = ['blue', 'pink', 'green'] as const;
 
@@ -43,13 +51,17 @@
   <ul class="grid">
     {#each veterans as v (v.id)}
       {@const o = outfits.get(v.outfitId)}
+      {@const why = onpick ? (blocked?.(v) ?? null) : null}
       <li>
         <button
           type="button"
           class="vet glass"
-          aria-label={label(v)}
-          aria-haspopup="dialog"
-          onclick={() => (open = v)}
+          class:blocked={why !== null}
+          aria-label={why ? `${label(v)}: ${why}` : label(v)}
+          aria-haspopup={onpick ? undefined : 'dialog'}
+          disabled={why !== null}
+          title={why ?? undefined}
+          onclick={() => (onpick ? onpick(v) : (open = v))}
         >
           <span class="pic">
             {#if o?.portrait}
@@ -97,6 +109,7 @@
               {/if}
             {/each}
           </span>
+          {#if why}<span class="why" aria-hidden="true">{why}</span>{/if}
         </button>
       </li>
     {/each}
@@ -104,7 +117,14 @@
 {/if}
 
 {#if open}
-  <VeteranDialog veteran={open} {pool} onclose={() => (open = null)} />
+  {@const veteran = open}
+  <VeteranDialog
+    {veteran}
+    {pool}
+    onparent={onparent ? () => onparent(veteran) : undefined}
+    parentBlocked={parentBlocked?.(veteran) ?? null}
+    onclose={() => (open = null)}
+  />
 {/if}
 
 <style>
@@ -135,7 +155,17 @@
     border-radius: 18px;
   }
 
-  .vet:hover {
+  .vet.blocked {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .why {
+    color: var(--text-2);
+    font-size: 0.75rem;
+  }
+
+  .vet:hover:not(:disabled) {
     background: var(--glass-strong);
     border-color: var(--accent);
   }

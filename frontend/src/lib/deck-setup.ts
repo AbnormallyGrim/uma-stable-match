@@ -6,11 +6,18 @@
  */
 
 import { ApiError, getChecked, postChecked, type RequestOptions } from './api';
-import { MAX_STARS, STATS, type CardPool, type RunningStyle, type Stat } from './card-pool';
+import {
+  MAX_STARS,
+  RUNNING_STYLES,
+  STATS,
+  type CardPool,
+  type RunningStyle,
+  type Stat,
+} from './card-pool';
 import { checkCollection, type Collection } from './collection';
 import { t } from './i18n';
 import { describeError, type ErrorMessage } from './states';
-import type { Ancestor } from './veterans';
+import type { Ancestor, Veteran } from './veterans';
 
 /** Where the web app asks for a deck. */
 export const DECK_PATH = '/api/v1/deck';
@@ -279,6 +286,52 @@ function checkUma(uma: Ancestor, at: Where, pool: CardPool, problems: SetupProbl
   }
 }
 
+/** A veteran as a parent: her outfit and sparks, and her own parents as grandparents. */
+export const lineageOf = (veteran: Veteran): Lineage => ({
+  parent: { outfitId: veteran.outfitId, sparks: [...veteran.sparks] },
+  grandparents: veteran.parents
+    .slice(0, 2)
+    .map((g) => ({ outfitId: g.outfitId, sparks: [...g.sparks] })),
+  veteranId: veteran.id,
+});
+
+/**
+ * `setup` with `lineage` as parent `slot` (0 or 1). Parents have no gaps, so a pick for the second
+ * slot while the first is empty fills the first.
+ */
+export function withParent(setup: DeckSetup, slot: number, lineage: Lineage): DeckSetup {
+  const parents = setup.parents.slice(0, 2);
+  parents[Math.min(slot, parents.length)] = lineage;
+  return { ...setup, parents };
+}
+
+/** `setup` without parent `slot`; the other parent becomes parent 1. */
+export const withoutParent = (setup: DeckSetup, slot: number): DeckSetup => ({
+  ...setup,
+  parents: setup.parents.filter((_, i) => i !== slot),
+});
+
+/** The slot "Use as a parent" fills: the first free one, or else the second. */
+export const freeParentSlot = (setup: DeckSetup): number => Math.min(setup.parents.length, 1);
+
+/**
+ * What picking `lineage` as parent `slot` would get wrong: the setup's problems about that parent
+ * and her grandparents, and the two parents being the same uma.
+ */
+export function pickProblems(
+  setup: DeckSetup,
+  slot: number,
+  lineage: Lineage,
+  pool: CardPool,
+): SetupProblem[] {
+  const at = Math.min(slot, setup.parents.length, 1);
+  return setupProblems(withParent(setup, slot, lineage), pool).filter((p) => {
+    if (p.kind === 'same-parents') return true;
+    if ('parent' in p) return p.parent === at;
+    return 'at' in p && p.at.parent === at;
+  });
+}
+
 /**
  * The deck request for `setup` and the player's collection, or what the setup still needs and
  * what's wrong with it. Collection entries the card pool doesn't accept are left out, as the
@@ -353,6 +406,54 @@ export interface CmChoice {
   /** The day its data was captured up to, `YYYY-MM-DD`. */
   window: string;
   styles: CmStyle[];
+}
+
+/** The statline a new "own stats" goal starts from. */
+export const DEFAULT_OWN_STATS: Record<Stat, number> = {
+  speed: 1200,
+  stamina: 800,
+  power: 1000,
+  guts: 400,
+  wit: 800,
+};
+
+/** A fresh goal of `kind`, keeping the running style already picked. */
+export function newGoal(kind: Goal['kind'], runningStyle: RunningStyle): Goal {
+  switch (kind) {
+    case 'cm':
+      return { kind, cmId: null, runningStyle, role: null };
+    case 'team-trials':
+      return { kind, race: 'medium', runningStyle };
+    case 'own':
+      return {
+        kind,
+        stats: { ...DEFAULT_OWN_STATS },
+        runningStyle,
+        distance: 'medium',
+        surface: 'turf',
+      };
+  }
+}
+
+/**
+ * A CM goal fitted to the CMs on offer: an unknown or unpicked CM becomes the newest, and a running
+ * style or role the CM has no builds for gives way. Other goals are returned as they are.
+ */
+export function fitGoal(goal: Goal, cms: CmChoice[]): Goal {
+  if (goal.kind !== 'cm') return goal;
+  const cm = cms.find((c) => c.cmId === goal.cmId) ?? cms[0];
+  if (!cm) return goal;
+  const styles = RUNNING_STYLES.filter((s) => cm.styles.includes(s));
+  const first = styles[0];
+  const runningStyle =
+    first === undefined || styles.includes(goal.runningStyle) ? goal.runningStyle : first;
+  const role =
+    goal.role !== null &&
+    cm.styles.includes(goal.role) &&
+    (goal.role !== 'runaway' || runningStyle === 'front')
+      ? goal.role
+      : null;
+  return { kind: 'cm', cmId: cm.cmId, runningStyle, role };
 }
 
 const CM_STYLES: readonly string[] = ['front', 'pace', 'late', 'end', 'runaway', 'debuffer'];

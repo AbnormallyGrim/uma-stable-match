@@ -19,11 +19,21 @@ import {
   describeDeckError,
   emptySetup,
   fetchCms,
+  fitGoal,
+  freeParentSlot,
+  lineageOf,
   loadSetup,
+  newGoal,
+  pickProblems,
   saveSetup,
   setupProblems,
+  withoutParent,
+  withParent,
+  type CmChoice,
   type DeckSetup,
+  type Lineage,
 } from './deck-setup';
+import type { Veteran } from './veterans';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -446,5 +456,140 @@ describe('deck errors', () => {
     expect(describeDeckError(new ApiError('network', 'made-up')).title).toBe(
       "Couldn't reach the server",
     );
+  });
+});
+
+describe('goals', () => {
+  it('starts each goal kind fresh, keeping the running style', () => {
+    expect(newGoal('cm', 'late')).toEqual({
+      kind: 'cm',
+      cmId: null,
+      runningStyle: 'late',
+      role: null,
+    });
+    expect(newGoal('team-trials', 'end')).toEqual({
+      kind: 'team-trials',
+      race: 'medium',
+      runningStyle: 'end',
+    });
+    expect(newGoal('own', 'front')).toMatchObject({
+      kind: 'own',
+      runningStyle: 'front',
+      distance: 'medium',
+      surface: 'turf',
+    });
+  });
+
+  const cms: CmChoice[] = [
+    {
+      cmId: 'cm2',
+      course: 'Newer course',
+      conditions: 'Firm',
+      window: '2026-02-01',
+      styles: ['pace', 'late', 'debuffer'],
+    },
+    {
+      cmId: 'cm1',
+      course: 'Older course',
+      conditions: 'Soft',
+      window: '2026-01-01',
+      styles: ['front', 'pace', 'runaway'],
+    },
+  ];
+
+  it('picks the newest CM when none is picked or the picked one is gone', () => {
+    expect(fitGoal(newGoal('cm', 'pace'), cms)).toMatchObject({ cmId: 'cm2' });
+    expect(fitGoal({ ...newGoal('cm', 'pace'), cmId: 'gone' } as never, cms)).toMatchObject({
+      cmId: 'cm2',
+    });
+  });
+
+  it('drops a running style or role the CM has no builds for', () => {
+    expect(
+      fitGoal({ kind: 'cm', cmId: 'cm2', runningStyle: 'front', role: 'runaway' }, cms),
+    ).toEqual({ kind: 'cm', cmId: 'cm2', runningStyle: 'pace', role: null });
+    expect(
+      fitGoal({ kind: 'cm', cmId: 'cm1', runningStyle: 'front', role: 'runaway' }, cms),
+    ).toEqual({ kind: 'cm', cmId: 'cm1', runningStyle: 'front', role: 'runaway' });
+    expect(
+      fitGoal({ kind: 'cm', cmId: 'cm2', runningStyle: 'late', role: 'debuffer' }, cms),
+    ).toEqual({ kind: 'cm', cmId: 'cm2', runningStyle: 'late', role: 'debuffer' });
+  });
+
+  it('leaves other goals and an empty CM list alone', () => {
+    const own = newGoal('own', 'pace');
+    expect(fitGoal(own, cms)).toBe(own);
+    const cm = newGoal('cm', 'pace');
+    expect(fitGoal(cm, [])).toBe(cm);
+  });
+});
+
+describe('parents', () => {
+  const lineage = (outfitId: number, veteranId: number | null = null): Lineage => ({
+    parent: { outfitId, sparks: [] },
+    grandparents: [],
+    veteranId,
+  });
+
+  it('makes a lineage from a veteran, with her first two parents as grandparents', () => {
+    const veteran = {
+      id: 9,
+      outfitId: 100201,
+      sparks: [103],
+      parents: [
+        { outfitId: 100301, sparks: [201], grandparents: [] },
+        { outfitId: 100401, sparks: [], grandparents: [] },
+      ],
+    } as unknown as Veteran;
+    expect(lineageOf(veteran)).toEqual({
+      parent: { outfitId: 100201, sparks: [103] },
+      grandparents: [
+        { outfitId: 100301, sparks: [201] },
+        { outfitId: 100401, sparks: [] },
+      ],
+      veteranId: 9,
+    });
+  });
+
+  it('fills slots without gaps and removes a parent', () => {
+    const none = emptySetup();
+    expect(withParent(none, 1, lineage(100201)).parents).toEqual([lineage(100201)]);
+    const one = withParent(none, 0, lineage(100201));
+    const two = withParent(one, 1, lineage(100301));
+    expect(two.parents.map((l) => l.parent.outfitId)).toEqual([100201, 100301]);
+    expect(withParent(two, 0, lineage(100401)).parents.map((l) => l.parent.outfitId)).toEqual([
+      100401, 100301,
+    ]);
+    expect(withoutParent(two, 0).parents.map((l) => l.parent.outfitId)).toEqual([100301]);
+    expect(none.parents).toEqual([]);
+  });
+
+  it('uses the first free slot, or else the second', () => {
+    const none = emptySetup();
+    expect(freeParentSlot(none)).toBe(0);
+    const one = withParent(none, 0, lineage(100201));
+    expect(freeParentSlot(one)).toBe(1);
+    expect(freeParentSlot(withParent(one, 1, lineage(100301)))).toBe(1);
+  });
+
+  it('finds what a pick would get wrong in its slot', () => {
+    const setup = { ...emptySetup(), outfitId: 100101, stars: 3 };
+    expect(pickProblems(setup, 0, lineage(100102), pool)).toEqual([
+      { kind: 'parent-is-trainee', parent: 0 },
+    ]);
+    const one = withParent(setup, 0, lineage(100201));
+    expect(pickProblems(one, 1, lineage(100201), pool)).toEqual([
+      { kind: 'same-parents', parent: 1 },
+    ]);
+    expect(pickProblems(one, 0, lineage(100201), pool)).toEqual([]);
+    expect(pickProblems(one, 1, lineage(100301), pool)).toEqual([]);
+    const sparks: Lineage = {
+      ...lineage(100301),
+      parent: { outfitId: 100301, sparks: [103, 102] },
+    };
+    expect(pickProblems(one, 1, sparks, pool)).toEqual([
+      { kind: 'repeated-spark', at: { parent: 1 }, id: 102 },
+      { kind: 'too-many-sparks', at: { parent: 1 }, type: 'stat' },
+    ]);
   });
 });

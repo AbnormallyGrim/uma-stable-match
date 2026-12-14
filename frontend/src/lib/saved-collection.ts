@@ -3,9 +3,17 @@
  * the card pool and keeps it under a hash of their Discord ID.
  */
 
-import type { RequestOptions } from './api';
+import { loadAccount } from './account.svelte';
+import { ApiError, type RequestOptions } from './api';
 import { send } from './applications';
-import { emptyCollection, type Collection } from './collection';
+import type { CardPool } from './card-pool';
+import {
+  checkCollection,
+  emptyCollection,
+  loadCollection,
+  sessionStorageOrNone,
+  type Collection,
+} from './collection';
 
 /** Where the signed-in player's collection is read, saved and deleted. */
 export const SAVED_COLLECTION_PATH = '/api/v1/deck-planner/collection';
@@ -70,4 +78,27 @@ export async function saveToAccount(
 /** Deletes the collection saved to the account. */
 export async function deleteFromAccount(options: RequestOptions = {}): Promise<void> {
   await send<null>(SAVED_COLLECTION_PATH, { method: 'DELETE' }, options);
+}
+
+/**
+ * The player's collection for a page that only reads it: the account's when signed in and saved
+ * there, otherwise the one kept for this browser session, checked against `pool`. Empty if it
+ * can't be read, so the page works without it.
+ */
+export async function readPlayerCollection(
+  pool: CardPool,
+  signal: AbortSignal,
+): Promise<Collection> {
+  const session = () => checkCollection(loadCollection(sessionStorageOrNone()), pool).collection;
+  try {
+    if (await loadAccount()) {
+      const saved = await fetchSavedCollection({ signal });
+      // Nothing saved yet: My Collection saves the session's copy on the next visit.
+      return saved ? checkCollection(saved.collection, pool).collection : session();
+    }
+    return session();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return session();
+    return emptyCollection();
+  }
 }

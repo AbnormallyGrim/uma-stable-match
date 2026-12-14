@@ -25,10 +25,14 @@
   interface Props {
     veteran: Veteran;
     pool: CardPool;
+    /** Offers "Use as a parent". */
+    onparent?: () => void;
+    /** Why she can't be used as a parent, or `null` if she can. */
+    parentBlocked?: string | null;
     onclose: () => void;
   }
 
-  let { veteran, pool, onclose }: Props = $props();
+  let { veteran, pool, onparent, parentBlocked = null, onclose }: Props = $props();
 
   /** A stat bar is full at this value; 1200 is marked on it. */
   const BAR_MAX = 1600;
@@ -151,6 +155,24 @@
       </div>
     </dl>
   </div>
+
+  {#if onparent}
+    <div class="use">
+      <button
+        type="button"
+        class="use-parent"
+        disabled={parentBlocked !== null}
+        title={parentBlocked ?? t('deck.veteran.useAsParentAbout')}
+        aria-describedby="veteran-parent-note"
+        onclick={onparent}
+      >
+        {t('deck.veteran.useAsParent')}
+      </button>
+      <span id="veteran-parent-note" class="muted">
+        {parentBlocked ?? t('deck.veteran.useAsParentAbout')}
+      </span>
+    </div>
+  {/if}
 
   <h3>{t('deck.veteran.stats')}</h3>
   <ul class="stats">
@@ -282,6 +304,29 @@
 </Modal>
 
 <style>
+  .use {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+    margin-top: 14px;
+  }
+
+  .use-parent {
+    height: 38px;
+    padding: 0 18px;
+    color: var(--on-accent);
+    font-weight: 700;
+    background: var(--accent);
+    border: 0;
+    border-radius: 999px;
+  }
+
+  .use-parent:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
   .head {
     display: flex;
     gap: 12px;
