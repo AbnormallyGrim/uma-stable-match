@@ -4,18 +4,52 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { COLLECTION_KEY, loadCollection } from './collection';
+import { account, refreshAccount } from './account.svelte';
+import { COLLECTION_KEY, loadCollection, saveCollection, type Collection } from './collection';
 import DeckCollectionPage from './DeckCollectionPage.svelte';
 import { deckPlanner } from './deck-planner.svelte';
 import { rawCardPool } from './deck-test-data';
+import { SAVED_COLLECTION_PATH } from './saved-collection';
 import { loadTrained } from './umadump';
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-function stubServer({ enabled = true, published = true } = {}) {
-  const fetch = vi.fn((path: string) => {
+/** What the stubbed server holds for a signed-in player, and the saves it was sent. */
+interface Saved {
+  collection: Collection | null;
+  /** Status to answer reads and saves with, instead of 200. */
+  readStatus?: number;
+  saveStatus?: number;
+  saves: Collection[];
+  deletes: number;
+}
+
+function stubServer({ enabled = true, published = true, saved = null as Saved | null } = {}) {
+  const fetch = vi.fn((path: string, init: RequestInit = {}) => {
     if (path === '/api/v1/features') return Promise.resolve(json({ deck_planner: enabled }));
+    if (path === '/api/v1/auth/session') {
+      return Promise.resolve(
+        saved ? json({ discord_id: '100000000000000001' }) : json({ error: 'not signed in' }, 401),
+      );
+    }
+    if (path === SAVED_COLLECTION_PATH && saved) {
+      if (init.method === 'PUT') {
+        if (saved.saveStatus) return Promise.resolve(json({ error: 'no' }, saved.saveStatus));
+        saved.collection = JSON.parse(init.body as string) as Collection;
+        saved.saves.push(saved.collection);
+        return Promise.resolve(json({ updated_ms: 1_700_000_000_000 }));
+      }
+      if (init.method === 'DELETE') {
+        saved.collection = null;
+        saved.deletes += 1;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (saved.readStatus) return Promise.resolve(json({ error: 'no' }, saved.readStatus));
+      return Promise.resolve(
+        json({ collection: saved.collection, updated_ms: saved.collection ? 1 : null }),
+      );
+    }
     if (path === '/api/v1/deck-planner/current') {
       return Promise.resolve(json({ card_pool: published ? rawCardPool.version : null }));
     }
@@ -33,10 +67,149 @@ const file = (name: string, body: unknown) =>
     type: 'application/json',
   });
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
   deckPlanner.enabled = false;
   localStorage.clear();
+  sessionStorage.clear();
+  document.cookie = 'uma_signed_in=; Path=/; Max-Age=0';
+  await refreshAccount();
+  account.known = false;
+});
+
+/** Signs in a made-up player whose account holds `collection`. */
+async function signIn(collection: Collection | null, extra: Partial<Saved> = {}): Promise<Saved> {
+  const saved: Saved = { collection, saves: [], deletes: 0, ...extra };
+  stubServer({ saved });
+  document.cookie = 'uma_signed_in=1794170000; Path=/';
+  await refreshAccount();
+  return saved;
+}
+
+const owned: Collection = {
+  cards: [{ id: 30001, limit_break: 2, level: 40 }],
+  outfits: [{ id: 100101, stars: 4 }],
+};
+
+describe('DeckCollectionPage, saved to the account', () => {
+  it('keeps a signed-out collection for the browser session, and offers sign-in', async () => {
+    stubServer();
+    localStorage.setItem(COLLECTION_KEY, JSON.stringify(owned));
+    render(DeckCollectionPage);
+    expect(await screen.findByText(/Kept for this browser session only/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign in with Discord to save it.' })).toHaveAttribute(
+      'href',
+      `/login?next=${encodeURIComponent('/deck-planner/collection')}`,
+    );
+    // An older version's copy, kept for good, is dropped.
+    expect(localStorage.getItem(COLLECTION_KEY)).toBeNull();
+    expect(
+      screen.getByRole('button', { name: /Example Star.*SSR: Not owned/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the collection saved to the account', async () => {
+    await signIn(owned);
+    render(DeckCollectionPage);
+    expect(await screen.findByText('Saved to your account.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Example Star.*SSR: LB2/ })).toBeInTheDocument();
+    expect(sessionStorage.getItem(COLLECTION_KEY)).toBeNull();
+  });
+
+  it('saves a change to the account a moment later', async () => {
+    const saved = await signIn(owned);
+    render(DeckCollectionPage);
+    await screen.findByText('Saved to your account.');
+    await fireEvent.click(screen.getByRole('switch', { name: 'Quick select' }));
+    await fireEvent.click(screen.getByRole('button', { name: /Example Star.*SSR: LB2/ }));
+    expect(screen.getByText('Saving to your account…')).toBeInTheDocument();
+    await waitFor(() => expect(saved.saves).toHaveLength(1), { timeout: 2000 });
+    expect(saved.collection?.cards).toEqual([{ id: 30001, limit_break: 3, level: 45 }]);
+    expect(await screen.findByText('Saved to your account.')).toBeInTheDocument();
+    expect(sessionStorage.getItem(COLLECTION_KEY)).toBeNull();
+  });
+
+  it('saves the session’s collection when the account has none yet', async () => {
+    saveCollection(sessionStorage, owned);
+    const saved = await signIn(null);
+    render(DeckCollectionPage);
+    expect(await screen.findByText('Saved to your account.')).toBeInTheDocument();
+    expect(saved.saves).toEqual([owned]);
+    expect(sessionStorage.getItem(COLLECTION_KEY)).toBeNull();
+  });
+
+  it('uses the account’s collection over the session’s, without merging', async () => {
+    saveCollection(sessionStorage, {
+      cards: [{ id: 30001, limit_break: 4, level: 50 }],
+      outfits: [],
+    });
+    const saved = await signIn(owned);
+    render(DeckCollectionPage);
+    await screen.findByText('Saved to your account.');
+    expect(screen.getByRole('button', { name: /Example Star.*SSR: LB2/ })).toBeInTheDocument();
+    expect(saved.saves).toEqual([]);
+    expect(sessionStorage.getItem(COLLECTION_KEY)).toBeNull();
+  });
+
+  it('waits to edit until the saved collection can be read', async () => {
+    const saved = await signIn(owned, { readStatus: 503 });
+    render(DeckCollectionPage);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'We couldn’t load the collection saved to your account.',
+    );
+    expect(screen.queryByRole('button', { name: /Example Star/ })).toBeNull();
+    saved.readStatus = undefined;
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Saved to your account.')).toBeInTheDocument();
+  });
+
+  it('says when a change isn’t saved, and tries again', async () => {
+    const saved = await signIn(owned, { saveStatus: 503 });
+    render(DeckCollectionPage);
+    await screen.findByText('Saved to your account.');
+    await fireEvent.click(screen.getByRole('switch', { name: 'Quick select' }));
+    await fireEvent.click(screen.getByRole('button', { name: /Example Star.*SSR: LB2/ }));
+    expect(
+      await screen.findByText('Your latest changes aren’t saved to your account yet.', undefined, {
+        timeout: 2000,
+      }),
+    ).toBeInTheDocument();
+    saved.saveStatus = undefined;
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(saved.saves).toHaveLength(1));
+    expect(await screen.findByText('Saved to your account.')).toBeInTheDocument();
+  });
+
+  it('keeps edits for the browser session when the session ends on the server', async () => {
+    await signIn(owned, { saveStatus: 401 });
+    render(DeckCollectionPage);
+    await screen.findByText('Saved to your account.');
+    await fireEvent.click(screen.getByRole('switch', { name: 'Quick select' }));
+    await fireEvent.click(screen.getByRole('button', { name: /Example Star.*SSR: LB2/ }));
+    expect(
+      await screen.findByText(/You were signed out/, undefined, { timeout: 2000 }),
+    ).toBeInTheDocument();
+    expect(account.current).toBeNull();
+    expect(loadCollection(sessionStorage).cards).toEqual([
+      { id: 30001, limit_break: 3, level: 45 },
+    ]);
+  });
+
+  it('clears the account’s collection', async () => {
+    const saved = await signIn(owned);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(DeckCollectionPage);
+    await screen.findByText('Saved to your account.');
+    await fireEvent.click(screen.getByRole('button', { name: 'Clear collection' }));
+    expect(window.confirm).toHaveBeenCalledWith(
+      'Delete every card and trainee saved to your account?',
+    );
+    await waitFor(() => expect(saved.deletes).toBe(1));
+    expect(
+      await screen.findByRole('button', { name: /Example Star.*SSR: Not owned/ }),
+    ).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
 });
 
 describe('DeckCollectionPage', () => {
@@ -69,18 +242,24 @@ describe('DeckCollectionPage', () => {
     expect(within(dialog).getByText('Not owned')).toBeInTheDocument();
 
     await fireEvent.click(more);
-    expect(loadCollection(localStorage).cards).toEqual([{ id: 30001, limit_break: 0, level: 30 }]);
+    expect(loadCollection(sessionStorage).cards).toEqual([
+      { id: 30001, limit_break: 0, level: 30 },
+    ]);
     await fireEvent.click(more);
-    expect(loadCollection(localStorage).cards).toEqual([{ id: 30001, limit_break: 1, level: 35 }]);
+    expect(loadCollection(sessionStorage).cards).toEqual([
+      { id: 30001, limit_break: 1, level: 35 },
+    ]);
     expect(within(dialog).getByText('LB1 · level 35')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Example Star.*SSR: LB1/ })).toBeInTheDocument();
 
     for (let i = 0; i < 3; i++) await fireEvent.click(more);
     expect(more).toBeDisabled();
     for (let i = 0; i < 4; i++) await fireEvent.click(less);
-    expect(loadCollection(localStorage).cards).toEqual([{ id: 30001, limit_break: 0, level: 30 }]);
+    expect(loadCollection(sessionStorage).cards).toEqual([
+      { id: 30001, limit_break: 0, level: 30 },
+    ]);
     await fireEvent.click(less);
-    expect(loadCollection(localStorage).cards).toEqual([]);
+    expect(loadCollection(sessionStorage).cards).toEqual([]);
     expect(less).toBeDisabled();
   });
 
@@ -160,12 +339,12 @@ describe('DeckCollectionPage', () => {
     expect(screen.getByText('Loaded 1 trainee.')).toBeInTheDocument();
     expect(screen.getByText(/Kept 1 trained uma for this browser session/)).toBeInTheDocument();
     expect(screen.getByText(/Skipped 1 entry/)).toBeInTheDocument();
-    expect(loadCollection(localStorage)).toEqual({
+    expect(loadCollection(sessionStorage)).toEqual({
       cards: [{ id: 30001, limit_break: 4, level: 50 }],
       outfits: [{ id: 100101, stars: 4 }],
     });
     expect(loadTrained(sessionStorage)).toHaveLength(1);
-    expect(localStorage.getItem(COLLECTION_KEY)).not.toContain('trained');
+    expect(sessionStorage.getItem(COLLECTION_KEY)).not.toContain('trained');
   });
 
   it('loads nothing from a broken file and says which one', async () => {
@@ -178,7 +357,7 @@ describe('DeckCollectionPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'support_card_data.json isn’t a JSON file.',
     );
-    expect(loadCollection(localStorage).cards).toEqual([]);
+    expect(loadCollection(sessionStorage).cards).toEqual([]);
   });
 
   it('filters cards by rarity and type with icon buttons, all shown when none is pressed', async () => {
@@ -243,15 +422,15 @@ describe('DeckCollectionPage', () => {
 
     const more = within(dialog).getByRole('button', { name: 'One more' });
     await fireEvent.click(more);
-    expect(loadCollection(localStorage).outfits).toEqual([{ id: 100101, stars: 3 }]);
+    expect(loadCollection(sessionStorage).outfits).toEqual([{ id: 100101, stars: 3 }]);
     await fireEvent.click(more);
-    expect(loadCollection(localStorage).outfits).toEqual([{ id: 100101, stars: 4 }]);
+    expect(loadCollection(sessionStorage).outfits).toEqual([{ id: 100101, stars: 4 }]);
     expect(within(dialog).getByText('99')).toBeInTheDocument();
     expect(unique).toHaveTextContent('Lv 2');
     const less = within(dialog).getByRole('button', { name: 'One fewer' });
     await fireEvent.click(less);
     await fireEvent.click(less);
-    expect(loadCollection(localStorage).outfits).toEqual([]);
+    expect(loadCollection(sessionStorage).outfits).toEqual([]);
   });
 
   it('with Quick select, steps cards and trainees with each tap instead of opening them', async () => {

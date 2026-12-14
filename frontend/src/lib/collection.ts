@@ -1,6 +1,7 @@
 /**
- * The player's Deck Planner collection: owned support cards and uma outfits, kept in this browser
- * only. Its fields match the `collection` a deck request sends.
+ * The player's Deck Planner collection: owned support cards and uma outfits. Signed out, it's kept
+ * for this browser session only (`sessionStorage`); signed in, it's saved to the account
+ * (`saved-collection.ts`). Its fields match the `collection` a deck request sends.
  */
 
 import {
@@ -10,6 +11,8 @@ import {
   type PoolCard,
   type PoolOutfit,
 } from './card-pool';
+import { localStorageOrNone } from './session';
+import { TRAINED_KEY } from './umadump';
 
 /** An owned support card. */
 export interface OwnedCard {
@@ -37,7 +40,7 @@ export type Problem =
   | { kind: 'unknown-card' | 'repeated-card' | 'bad-limit-break' | 'bad-level'; id: number }
   | { kind: 'unknown-outfit' | 'repeated-outfit' | 'bad-stars'; id: number };
 
-/** Where the collection is kept. */
+/** Where the collection is kept for the browser session. */
 export const COLLECTION_KEY = 'uma-stable-match:deck-collection';
 
 /** An empty collection. */
@@ -89,6 +92,30 @@ export function clearCollection(storage: Storage | undefined): void {
     storage?.removeItem(COLLECTION_KEY);
   } catch {
     // Blocked storage holds nothing to forget.
+  }
+}
+
+/**
+ * Forgets everything the Deck Planner keeps in the browser, the collection and trained umas, as
+ * when the player signs out. Also drops a collection an older version kept in `localStorage`.
+ */
+export function forgetDeckPlannerSession(): void {
+  for (const storage of [sessionStorageOrNone(), localStorageOrNone()]) {
+    try {
+      storage?.removeItem(COLLECTION_KEY);
+      storage?.removeItem(TRAINED_KEY);
+    } catch {
+      // Blocked storage holds nothing to forget.
+    }
+  }
+}
+
+/** Session storage, or `undefined` where it isn't available. */
+export function sessionStorageOrNone(): Storage | undefined {
+  try {
+    return typeof sessionStorage === 'undefined' ? undefined : sessionStorage;
+  } catch {
+    return undefined;
   }
 }
 

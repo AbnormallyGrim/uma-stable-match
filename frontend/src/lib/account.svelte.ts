@@ -1,6 +1,7 @@
 /** Who is signed in with Discord, shared by every component. */
 
 import { type Account, signedInUser } from './applications';
+import { forgetDeckPlannerSession } from './collection';
 import {
   ACCOUNT_KEY,
   forgetSession,
@@ -71,9 +72,13 @@ function settle(found: Account | null): Account | null {
   return found;
 }
 
-/** Forgets the signed-in person, after signing out or deleting the account. */
+/**
+ * Forgets the signed-in person, after signing out or deleting the account, with what the Deck
+ * Planner kept in this browser.
+ */
 export function clearAccount(): void {
   forgetSession();
+  forgetDeckPlannerSession();
   account.current = null;
   account.known = true;
   loading = Promise.resolve(null);
@@ -88,6 +93,7 @@ export function showsAccount(): boolean {
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
     if (event.key === ACCOUNT_KEY && event.newValue === null && account.current !== null) {
+      forgetDeckPlannerSession();
       account.current = null;
       account.known = true;
       loading = Promise.resolve(null);
