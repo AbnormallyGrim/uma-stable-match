@@ -2,7 +2,8 @@
   @component
   The tier list poster, one card type at a time: type tabs beside scenario, limit break and rarity,
   then a row per tier. Hovering a card shows its score at every limit break; clicking it opens its
-  dialog. The footer names what is shown, so a screenshot explains itself. Given the player's
+  dialog. Each tile is marked NEW if it's from the latest banner, or with how many tiers it moved
+  since the last change. The footer names what is shown, so a screenshot explains itself. Given the player's
   cards, it fades the rest, marks each owned card's limit break and tier there, sums them up above
   the poster, and opens the hover and dialog at the player's own limit break.
 -->
@@ -23,7 +24,9 @@
     biggestGain,
     copyGains,
     formatScore,
+    movement,
     myCardsSummary,
+    newCards,
     rankedCards,
     TIER_TYPES,
     tierRows,
@@ -82,6 +85,8 @@
       ]),
     ),
   );
+  /** Cards from the latest banner. */
+  const fresh = $derived(newCards(pool));
   const summary = $derived(owned ? myCardsSummary(cards, type, rarities, owned) : null);
   /** All of the type, any rarity: what ranks are out of. */
   const rankedOfType = $derived(cards.filter((c) => c.type === type).length);
@@ -117,11 +122,22 @@
       tier: at.tier,
       score: formatScore(at.score),
     });
-    if (!owned) return label;
-    const own = yours(entry);
-    return own === null
-      ? `${label}. ${t('deck.tiers.mine.notOwned')}`
-      : `${label}. ${t('deck.tiers.mine.yours', { lb: lbLabel(own), tier: entry.byLimitBreak[own]!.tier })}`;
+    const parts = [label];
+    const moved = movement(entry, limitBreak);
+    if (fresh.has(entry.id)) parts.push(t('deck.tiers.newCard'));
+    else if (moved)
+      parts.push(
+        t(moved > 0 ? 'deck.tiers.movedUp' : 'deck.tiers.movedDown', { n: Math.abs(moved) }),
+      );
+    if (owned) {
+      const own = yours(entry);
+      parts.push(
+        own === null
+          ? t('deck.tiers.mine.notOwned')
+          : t('deck.tiers.mine.yours', { lb: lbLabel(own), tier: entry.byLimitBreak[own]!.tier }),
+      );
+    }
+    return parts.join('. ');
   }
 
   function open(entry: RankedCard) {
@@ -229,6 +245,7 @@
           <ul class="cards">
             {#each row.cards as entry (entry.id)}
               {@const own = yours(entry)}
+              {@const moved = movement(entry, limitBreak)}
               <li class:missing={owned !== null && own === null}>
                 <button
                   type="button"
@@ -244,6 +261,18 @@
                     <img src={entry.card.art.tile} alt="" loading="lazy" width="256" height="256" />
                   {:else}
                     <span class="placeholder">{entry.rarity}</span>
+                  {/if}
+                  {#if fresh.has(entry.id)}
+                    <span class="flag new" aria-hidden="true">{t('deck.tiers.new')}</span>
+                  {:else if moved}
+                    <span
+                      class="flag"
+                      class:up={moved > 0}
+                      class:down={moved < 0}
+                      aria-hidden="true"
+                    >
+                      {moved > 0 ? '▲' : '▼'}{Math.abs(moved)}
+                    </span>
                   {/if}
                   {#if own !== null}
                     <span class="dots" aria-hidden="true">
@@ -483,6 +512,34 @@
   .poster {
     overflow: hidden;
     border-radius: 16px;
+  }
+
+  /* NEW or how far it moved, over the tile's corner. */
+  .flag {
+    position: absolute;
+    z-index: 1;
+    top: -7px;
+    left: -4px;
+    padding: 0 4px;
+    font-size: 0.65rem;
+    font-weight: 800;
+    line-height: 1.5;
+    background: var(--card);
+    border-radius: 4px;
+    box-shadow: 0 1px 2px var(--glass-shadow);
+  }
+
+  .flag.new {
+    color: var(--on-accent);
+    background: var(--accent);
+  }
+
+  .flag.up {
+    color: var(--up);
+  }
+
+  .flag.down {
+    color: var(--down);
   }
 
   /* Show my cards: the rest fade, owned ones show their limit break and tier there. */

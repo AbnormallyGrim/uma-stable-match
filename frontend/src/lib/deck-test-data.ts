@@ -40,7 +40,7 @@ export const rawCardPool = {
       title: 'Made Up Title',
       type: 'speed',
       rarity: 'SSR',
-      release: 1,
+      release: 2,
       max_level: [30, 35, 40, 45, 50],
       effects: [
         { type: 1, by_limit_break: [20, 22, 25, 25, 30] },
@@ -147,6 +147,7 @@ export const cardPool: CardPool = {
       title: 'Made Up Title',
       type: 'speed',
       rarity: 'SSR',
+      release: 2,
       maxLevel: [30, 35, 40, 45, 50],
       effects: [
         { type: 1, byLimitBreak: [20, 22, 25, 25, 30] },
@@ -173,6 +174,7 @@ export const cardPool: CardPool = {
       title: 'Test Pattern',
       type: 'wit',
       rarity: 'SR',
+      release: 1,
       maxLevel: [25, 30, 35, 40, 45],
       effects: [],
       unique: null,
@@ -251,7 +253,12 @@ export const cardPool: CardPool = {
   scenarios: { 1: 'Example Finale', 4: 'Pretend Series' },
 };
 
-const entry = (score: number, rank: number, tier: string) => ({ score, rank, tier });
+const entry = (score: number, rank: number, tier: string, previous: string | null = null) => ({
+  score,
+  rank,
+  tier,
+  previous_tier: previous,
+});
 
 /** A tier list as the server sends it, for the card pool above. */
 export const rawTierList = {
@@ -282,11 +289,11 @@ export const rawTierList = {
           rarity: 'SR',
           hint_skills: 1,
           by_limit_break: [
-            entry(10, 1, 'B'),
-            entry(12, 1, 'B'),
-            entry(14, 1, 'B'),
-            entry(16, 1, 'B'),
-            entry(18, 1, 'B'),
+            entry(10, 1, 'B', 'A'),
+            entry(12, 1, 'B', 'A'),
+            entry(14, 1, 'B', 'B'),
+            entry(16, 1, 'B', 'C'),
+            entry(18, 1, 'B', 'SS'),
           ],
         },
         // Not in the card pool: left out.

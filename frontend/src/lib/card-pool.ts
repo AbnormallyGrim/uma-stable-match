@@ -55,6 +55,8 @@ export interface PoolCard {
   title: string;
   type: CardType;
   rarity: Rarity;
+  /** When it was released (Unix seconds), or `null` if not published. */
+  release: number | null;
   /** The highest level at each limit break, LB0 to MLB. */
   maxLevel: [number, number, number, number, number];
   effects: CardEffect[];
@@ -252,6 +254,10 @@ function card(value: unknown): PoolCard | null {
     title: text(value.title),
     type,
     rarity,
+    release:
+      typeof value.release === 'number' && Number.isSafeInteger(value.release)
+        ? value.release
+        : null,
     maxLevel: maxLevel as PoolCard['maxLevel'],
     effects: Array.isArray(value.effects)
       ? value.effects.map(effect).filter((e) => e !== null)

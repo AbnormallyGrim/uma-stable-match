@@ -5,7 +5,9 @@ import {
   biggestGain,
   copyGains,
   fetchTierList,
+  movement,
   myCardsSummary,
+  newCards,
   ownedLimitBreaks,
   parseTierList,
   rankedCards,
@@ -44,11 +46,11 @@ describe('parseTierList', () => {
       rarity: 'SSR',
       hintSkills: 3,
       byLimitBreak: [
-        { score: 40, rank: 2, tier: 'A' },
-        { score: 55, rank: 1, tier: 'S' },
-        { score: 90, rank: 1, tier: 'SS' },
-        { score: 95.4, rank: 1, tier: 'SS' },
-        { score: 101, rank: 1, tier: 'SS' },
+        { score: 40, rank: 2, tier: 'A', previousTier: null },
+        { score: 55, rank: 1, tier: 'S', previousTier: null },
+        { score: 90, rank: 1, tier: 'SS', previousTier: null },
+        { score: 95.4, rank: 1, tier: 'SS', previousTier: null },
+        { score: 101, rank: 1, tier: 'SS', previousTier: null },
       ],
     });
   });
@@ -208,5 +210,28 @@ describe('Show my cards', () => {
       good: 0,
       chase: null,
     });
+  });
+});
+
+describe('movement and new cards', () => {
+  const cards = rankedCards(parseTierList(rawTierList).scenarios[0]!, cardPool);
+  const wit = cards.find((c) => c.id === 20001)!;
+
+  it('counts tiers moved since the last change, and nothing for a card not ranked then', () => {
+    // B now; A, A, B, C and SS before.
+    expect([0, 1, 2, 3, 4].map((lb) => movement(wit, lb))).toEqual([-1, -1, 0, 1, -3]);
+    expect(
+      movement(
+        cards.find((c) => c.id === 30001)!,
+        4,
+      ),
+    ).toBeNull();
+  });
+
+  it('marks the cards released last, unless every card was released at once', () => {
+    expect(newCards(cardPool)).toEqual(new Set([30001]));
+    const together = { ...cardPool, cards: cardPool.cards.map((c) => ({ ...c, release: 1 })) };
+    expect(newCards(together)).toEqual(new Set());
+    expect(newCards({ ...cardPool, cards: [] })).toEqual(new Set());
   });
 });

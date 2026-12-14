@@ -1110,6 +1110,12 @@ export const en = {
     `Yours at ${lb}: tier ${tier}`,
   'deck.tiers.mine.yoursShort': 'Yours',
   'deck.tiers.mine.notOwned': 'Not owned',
+  'deck.tiers.new': 'NEW',
+  'deck.tiers.newCard': 'New: from the latest banner',
+  'deck.tiers.movedUp': ({ n }: { n: number }) =>
+    `Up ${n} ${n === 1 ? 'tier' : 'tiers'} since the last change`,
+  'deck.tiers.movedDown': ({ n }: { n: number }) =>
+    `Down ${n} ${n === 1 ? 'tier' : 'tiers'} since the last change`,
   'deck.tiers.gameData': ({ version }: { version: number }) => `game data ${version}`,
   'deck.tiers.oneMore': ({ gain }: { gain: string }) => `One more copy: ${gain} score,`,
   'deck.tiers.stays': 'stays',
