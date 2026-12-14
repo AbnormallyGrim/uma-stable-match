@@ -4,7 +4,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from './api';
+import type { CardPool, PoolOutfit } from './card-pool';
 import { emptyCollection } from './collection';
+import { cardPool } from './deck-test-data';
 import {
   buildDeck,
   CMS_PATH,
@@ -19,6 +21,7 @@ import {
   fetchCms,
   loadSetup,
   saveSetup,
+  setupProblems,
   type DeckSetup,
 } from './deck-setup';
 
@@ -38,6 +41,33 @@ function memoryStorage(): Storage {
   };
 }
 
+const outfit = (id: number, charaId: number, defaultStars = 1): PoolOutfit => ({
+  ...cardPool.outfits[0]!,
+  id,
+  charaId,
+  defaultStars,
+});
+
+// Outfits 100101 and 100102 are the same uma.
+const pool: CardPool = {
+  ...cardPool,
+  outfits: [
+    outfit(100101, 1001, 3),
+    outfit(100102, 1001),
+    outfit(100201, 1002),
+    outfit(100301, 1003),
+    outfit(100401, 1004),
+    outfit(100501, 1005),
+  ],
+  sparks: {
+    ...cardPool.sparks,
+    102: { name: 'Speed', type: 'stat', stars: 2, key: 'speed', group: 1 },
+    10020101: { name: 'Made-Up Unique', type: 'unique_skill', stars: 1, key: null, group: 100201 },
+    4000102: { name: 'Pretend Event', type: 'event', stars: 1, key: null, group: 40002 },
+    4000103: { name: 'Sample Event', type: 'event', stars: 1, key: null, group: 40003 },
+  },
+};
+
 const ready = (): DeckSetup => ({
   outfitId: 100101,
   stars: 3,
@@ -45,9 +75,9 @@ const ready = (): DeckSetup => ({
   goal: { kind: 'cm', cmId: 'cm99', runningStyle: 'pace', role: null },
   parents: [
     {
-      parent: { outfitId: 100201, sparks: [103, 2102] },
+      parent: { outfitId: 100201, sparks: [103, 1102, 10020101, 4000102, 4000103] },
       grandparents: [
-        { outfitId: 100301, sparks: [202] },
+        { outfitId: 100301, sparks: [201] },
         { outfitId: 100401, sparks: [] },
         { outfitId: 100501, sparks: [301] },
       ],
@@ -128,7 +158,7 @@ describe('deck request', () => {
   const collection = { cards: [{ id: 30001, limit_break: 4, level: 50 }], outfits: [] };
 
   it('builds the deck request, keeping two grandparents', () => {
-    expect(deckRequest(ready(), collection)).toEqual({
+    expect(deckRequest(ready(), collection, pool)).toEqual({
       request: {
         outfit_id: 100101,
         stars: 3,
@@ -136,9 +166,9 @@ describe('deck request', () => {
         target: { mode: 'cm', cm_id: 'cm99', running_style: 'pace' },
         parents: [
           {
-            parent: { outfit_id: 100201, sparks: [103, 2102] },
+            parent: { outfit_id: 100201, sparks: [103, 1102, 10020101, 4000102, 4000103] },
             grandparents: [
-              { outfit_id: 100301, sparks: [202] },
+              { outfit_id: 100301, sparks: [201] },
               { outfit_id: 100401, sparks: [] },
             ],
           },
@@ -151,13 +181,13 @@ describe('deck request', () => {
   it('sends a role, and a manual target for her own stats', () => {
     const runaway = ready();
     runaway.goal = { kind: 'cm', cmId: 'cm99', runningStyle: 'front', role: 'runaway' };
-    expect(deckRequest(runaway, collection)).toMatchObject({
+    expect(deckRequest(runaway, collection, pool)).toMatchObject({
       request: { target: { mode: 'cm', running_style: 'front', role: 'runaway' } },
     });
     const own = ready();
-    const stats = { speed: 1100, stamina: 700, power: 900, guts: 300, wit: 500 };
+    const stats = { speed: 1100, stamina: 700, power: 900, guts: 300, wit: 2000 };
     own.goal = { kind: 'own', stats, runningStyle: 'late', distance: 'mile', surface: 'dirt' };
-    expect(deckRequest(own, emptyCollection())).toMatchObject({
+    expect(deckRequest(own, emptyCollection(), pool)).toMatchObject({
       request: {
         target: {
           mode: 'manual',
@@ -170,16 +200,118 @@ describe('deck request', () => {
     });
   });
 
-  it('lists what the setup still needs', () => {
-    expect(deckRequest(emptySetup(), collection)).toEqual({
+  it('leaves out collection entries the card pool doesn’t accept', () => {
+    const mixed = {
+      cards: [...collection.cards, { id: 99999, limit_break: 0, level: 1 }],
+      outfits: [{ id: 100101, stars: 1 }],
+    };
+    expect(deckRequest(ready(), mixed, pool)).toMatchObject({ request: { collection } });
+  });
+
+  it('lists what the setup still needs, and sends nothing', () => {
+    expect(deckRequest(emptySetup(), collection, pool)).toEqual({
       missing: ['trainee', 'scenario', 'cm'],
+      problems: [],
     });
-    const runaway = ready();
-    runaway.goal = { kind: 'cm', cmId: 'cm99', runningStyle: 'pace', role: 'runaway' };
-    expect(deckRequest(runaway, collection)).toEqual({ missing: ['runaway-style'] });
     const trials = ready();
     trials.goal = { kind: 'team-trials', race: 'mile', runningStyle: 'pace' };
-    expect(deckRequest(trials, collection)).toEqual({ missing: ['team-trials'] });
+    expect(deckRequest(trials, collection, pool)).toEqual({
+      missing: ['team-trials'],
+      problems: [],
+    });
+  });
+
+  it('sends nothing the server would turn away', () => {
+    const parentIsTrainee = ready();
+    parentIsTrainee.parents[0]!.parent = { outfitId: 100102, sparks: [] };
+    expect(deckRequest(parentIsTrainee, collection, pool)).toEqual({
+      missing: [],
+      problems: [{ kind: 'parent-is-trainee', parent: 0 }],
+    });
+  });
+});
+
+describe('setup problems', () => {
+  it('finds none in a good setup, or an empty one', () => {
+    expect(setupProblems(ready(), pool)).toEqual([]);
+    expect(setupProblems(emptySetup(), pool)).toEqual([]);
+  });
+
+  it('checks the trainee, stars, scenario and goal', () => {
+    const setup = ready();
+    setup.stars = 2;
+    setup.scenarioId = 9;
+    setup.goal = { kind: 'cm', cmId: 'cm99', runningStyle: 'pace', role: 'runaway' };
+    expect(setupProblems(setup, pool)).toEqual([
+      { kind: 'bad-stars', min: 3 },
+      { kind: 'unknown-scenario' },
+      { kind: 'runaway-style' },
+    ]);
+    setup.outfitId = 999999;
+    setup.goal = {
+      kind: 'own',
+      stats: { speed: 2001, stamina: -1, power: 0, guts: 1.5, wit: 2000 },
+      runningStyle: 'late',
+      distance: 'mile',
+      surface: 'turf',
+    };
+    expect(setupProblems(setup, pool)).toEqual([
+      { kind: 'unknown-trainee' },
+      { kind: 'unknown-scenario' },
+      { kind: 'stat-out-of-range', stat: 'speed' },
+      { kind: 'stat-out-of-range', stat: 'stamina' },
+      { kind: 'stat-out-of-range', stat: 'guts' },
+    ]);
+  });
+
+  it('keeps the trainee and the two parents different umas', () => {
+    const setup = ready();
+    setup.parents = [
+      { parent: { outfitId: 100102, sparks: [] }, grandparents: [], veteranId: null },
+      { parent: { outfitId: 100201, sparks: [] }, grandparents: [], veteranId: null },
+      { parent: { outfitId: 100201, sparks: [] }, grandparents: [], veteranId: null },
+    ];
+    // Only two parents are sent, so only two count.
+    expect(setupProblems(setup, pool)).toEqual([{ kind: 'parent-is-trainee', parent: 0 }]);
+    setup.parents[0]!.parent.outfitId = 100201;
+    expect(setupProblems(setup, pool)).toEqual([{ kind: 'same-parents', parent: 1 }]);
+    // A grandparent may be anyone, the trainee's uma included.
+    setup.parents = [ready().parents[0]!];
+    setup.parents[0]!.grandparents[0]!.outfitId = 100102;
+    expect(setupProblems(setup, pool)).toEqual([]);
+  });
+
+  it('checks each uma’s sparks by their groups', () => {
+    const setup = ready();
+    const at = { parent: 0, grandparent: 1 };
+    setup.parents[0]!.grandparents[1] = {
+      outfitId: 100401,
+      sparks: [102, 103, 201, 9, 10010101],
+    };
+    setup.parents[0]!.grandparents.push({ outfitId: 777777, sparks: [9] });
+    expect(setupProblems(setup, pool)).toEqual([
+      { kind: 'repeated-spark', at, id: 103 },
+      { kind: 'unknown-spark', at, id: 9 },
+      { kind: 'not-own-unique', at, id: 10010101 },
+      { kind: 'too-many-sparks', at, type: 'stat' },
+    ]);
+    setup.parents[0]!.grandparents[0]!.outfitId = 777777;
+    expect(setupProblems(setup, pool)).toContainEqual({
+      kind: 'unknown-uma',
+      at: { parent: 0, grandparent: 0 },
+    });
+  });
+
+  it('leaves the group rules to the server with an older pool', () => {
+    const older: CardPool = {
+      ...pool,
+      sparks: Object.fromEntries(
+        Object.entries(pool.sparks).map(([id, spark]) => [id, { ...spark, group: null }]),
+      ),
+    };
+    const setup = ready();
+    setup.parents[0]!.parent.sparks = [102, 10010101];
+    expect(setupProblems(setup, older)).toEqual([]);
   });
 });
 
@@ -224,7 +356,7 @@ describe('CM list', () => {
 
 describe('building a deck', () => {
   const request = () => {
-    const built = deckRequest(ready(), emptyCollection());
+    const built = deckRequest(ready(), emptyCollection(), pool);
     if (!('request' in built)) throw new Error('not ready');
     return built.request;
   };

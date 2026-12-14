@@ -6,8 +6,8 @@
  */
 
 import { ApiError, getChecked, postChecked, type RequestOptions } from './api';
-import type { RunningStyle, Stat } from './card-pool';
-import type { Collection } from './collection';
+import { MAX_STARS, STATS, type CardPool, type RunningStyle, type Stat } from './card-pool';
+import { checkCollection, type Collection } from './collection';
 import { t } from './i18n';
 import { describeError, type ErrorMessage } from './states';
 import type { Ancestor } from './veterans';
@@ -166,18 +166,135 @@ export interface DeckRequest {
 }
 
 /** What a setup still needs before a deck can be built. */
-export type SetupGap = 'trainee' | 'scenario' | 'cm' | 'runaway-style' | 'team-trials';
+export type SetupGap = 'trainee' | 'scenario' | 'cm' | 'team-trials';
 
-/** The deck request for `setup` and the player's collection, or what the setup still needs. */
+/** The highest stat a target may ask for. */
+export const MAX_STAT = 2000;
+
+/** Spark types an uma has at most one of. */
+const ONE_PER_UMA = ['stat', 'aptitude', 'unique_skill'] as const;
+
+/** Which uma in the lineage: a parent slot, and a grandparent under it. */
+export interface Where {
+  parent: number;
+  grandparent?: number;
+}
+
+/**
+ * Something in the setup a deck request would be turned away for. The same rules the server
+ * checks, so a request known to fail is never sent; the page words each kind.
+ */
+export type SetupProblem =
+  | { kind: 'unknown-trainee' }
+  | { kind: 'bad-stars'; min: number }
+  | { kind: 'unknown-scenario' }
+  | { kind: 'runaway-style' }
+  | { kind: 'stat-out-of-range'; stat: Stat }
+  | { kind: 'parent-is-trainee'; parent: number }
+  | { kind: 'same-parents'; parent: number }
+  | { kind: 'unknown-uma'; at: Where }
+  | { kind: 'unknown-spark' | 'repeated-spark' | 'not-own-unique'; at: Where; id: number }
+  | { kind: 'too-many-sparks'; at: Where; type: (typeof ONE_PER_UMA)[number] };
+
+/**
+ * Everything in `setup` the server would refuse, checked against the card pool: the trainee and
+ * her stars, the scenario, the goal, and each parent and grandparent with their sparks. Only the
+ * first two parents and their first two grandparents count, as only they are sent.
+ */
+export function setupProblems(setup: DeckSetup, pool: CardPool): SetupProblem[] {
+  const problems: SetupProblem[] = [];
+  const outfits = new Map(pool.outfits.map((o) => [o.id, o]));
+  if (setup.outfitId !== null) {
+    const trainee = outfits.get(setup.outfitId);
+    if (!trainee) problems.push({ kind: 'unknown-trainee' });
+    else if (
+      setup.stars !== null &&
+      (setup.stars < trainee.defaultStars || setup.stars > MAX_STARS)
+    ) {
+      problems.push({ kind: 'bad-stars', min: trainee.defaultStars });
+    }
+  }
+  if (setup.scenarioId !== null && !Object.hasOwn(pool.scenarios, setup.scenarioId)) {
+    problems.push({ kind: 'unknown-scenario' });
+  }
+  const goal = setup.goal;
+  if (goal.kind === 'cm' && goal.role === 'runaway' && goal.runningStyle !== 'front') {
+    problems.push({ kind: 'runaway-style' });
+  }
+  if (goal.kind === 'own') {
+    for (const stat of STATS) {
+      const value = goal.stats[stat];
+      if (!Number.isSafeInteger(value) || value < 0 || value > MAX_STAT) {
+        problems.push({ kind: 'stat-out-of-range', stat });
+      }
+    }
+  }
+
+  const chara = (outfitId: number | null) =>
+    outfitId === null ? undefined : outfits.get(outfitId)?.charaId;
+  const traineeChara = chara(setup.outfitId);
+  const parents = setup.parents.slice(0, 2);
+  parents.forEach((lineage, i) => {
+    const parentChara = chara(lineage.parent.outfitId);
+    if (parentChara !== undefined && parentChara === traineeChara) {
+      problems.push({ kind: 'parent-is-trainee', parent: i });
+    }
+    if (
+      parentChara !== undefined &&
+      parents.slice(0, i).some((other) => chara(other.parent.outfitId) === parentChara)
+    ) {
+      problems.push({ kind: 'same-parents', parent: i });
+    }
+    checkUma(lineage.parent, { parent: i }, pool, problems);
+    lineage.grandparents.slice(0, 2).forEach((g, j) => {
+      checkUma(g, { parent: i, grandparent: j }, pool, problems);
+    });
+  });
+  return problems;
+}
+
+function checkUma(uma: Ancestor, at: Where, pool: CardPool, problems: SetupProblem[]): void {
+  if (!pool.outfits.some((o) => o.id === uma.outfitId)) {
+    problems.push({ kind: 'unknown-uma', at });
+  }
+  const perType = new Map<string, number>();
+  const groups = new Set<number>();
+  for (const id of uma.sparks) {
+    const spark = pool.sparks[id];
+    if (!spark) {
+      problems.push({ kind: 'unknown-spark', at, id });
+      continue;
+    }
+    perType.set(spark.type, (perType.get(spark.type) ?? 0) + 1);
+    // An older pool has no groups: the server still checks these two.
+    if (spark.group === null) continue;
+    if (groups.has(spark.group)) problems.push({ kind: 'repeated-spark', at, id });
+    groups.add(spark.group);
+    if (spark.type === 'unique_skill' && spark.group !== uma.outfitId) {
+      problems.push({ kind: 'not-own-unique', at, id });
+    }
+  }
+  for (const type of ONE_PER_UMA) {
+    if ((perType.get(type) ?? 0) > 1) problems.push({ kind: 'too-many-sparks', at, type });
+  }
+}
+
+/**
+ * The deck request for `setup` and the player's collection, or what the setup still needs and
+ * what's wrong with it. Collection entries the card pool doesn't accept are left out, as the
+ * collection page does.
+ */
 export function deckRequest(
   setup: DeckSetup,
   collection: Collection,
-): { request: DeckRequest } | { missing: SetupGap[] } {
+  pool: CardPool,
+): { request: DeckRequest } | { missing: SetupGap[]; problems: SetupProblem[] } {
   const missing: SetupGap[] = [];
   if (setup.outfitId === null || setup.stars === null) missing.push('trainee');
   if (setup.scenarioId === null) missing.push('scenario');
   const target = requestTarget(setup.goal, missing);
-  if (missing.length > 0 || target === null) return { missing };
+  const problems = setupProblems(setup, pool);
+  if (missing.length > 0 || problems.length > 0 || target === null) return { missing, problems };
   const plain = (a: Ancestor): RequestAncestor => ({ outfit_id: a.outfitId, sparks: a.sparks });
   return {
     request: {
@@ -189,7 +306,7 @@ export function deckRequest(
         parent: plain(l.parent),
         grandparents: l.grandparents.slice(0, 2).map(plain),
       })),
-      collection,
+      collection: checkCollection(collection, pool).collection,
     },
   };
 }
@@ -197,9 +314,10 @@ export function deckRequest(
 function requestTarget(goal: Goal, missing: SetupGap[]): RequestTarget | null {
   switch (goal.kind) {
     case 'cm': {
-      if (goal.cmId === null) missing.push('cm');
-      if (goal.role === 'runaway' && goal.runningStyle !== 'front') missing.push('runaway-style');
-      if (goal.cmId === null || missing.includes('runaway-style')) return null;
+      if (goal.cmId === null) {
+        missing.push('cm');
+        return null;
+      }
       const target: RequestTarget = {
         mode: 'cm',
         cm_id: goal.cmId,
