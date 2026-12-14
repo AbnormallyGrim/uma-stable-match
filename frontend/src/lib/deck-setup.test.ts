@@ -19,9 +19,12 @@ import {
   describeDeckError,
   emptySetup,
   fetchCms,
+  fitGoal,
   loadSetup,
+  newGoal,
   saveSetup,
   setupProblems,
+  type CmChoice,
   type DeckSetup,
 } from './deck-setup';
 
@@ -446,5 +449,70 @@ describe('deck errors', () => {
     expect(describeDeckError(new ApiError('network', 'made-up')).title).toBe(
       "Couldn't reach the server",
     );
+  });
+});
+
+describe('goals', () => {
+  it('starts each goal kind fresh, keeping the running style', () => {
+    expect(newGoal('cm', 'late')).toEqual({
+      kind: 'cm',
+      cmId: null,
+      runningStyle: 'late',
+      role: null,
+    });
+    expect(newGoal('team-trials', 'end')).toEqual({
+      kind: 'team-trials',
+      race: 'medium',
+      runningStyle: 'end',
+    });
+    expect(newGoal('own', 'front')).toMatchObject({
+      kind: 'own',
+      runningStyle: 'front',
+      distance: 'medium',
+      surface: 'turf',
+    });
+  });
+
+  const cms: CmChoice[] = [
+    {
+      cmId: 'cm2',
+      course: 'Newer course',
+      conditions: 'Firm',
+      window: '2026-02-01',
+      styles: ['pace', 'late', 'debuffer'],
+    },
+    {
+      cmId: 'cm1',
+      course: 'Older course',
+      conditions: 'Soft',
+      window: '2026-01-01',
+      styles: ['front', 'pace', 'runaway'],
+    },
+  ];
+
+  it('picks the newest CM when none is picked or the picked one is gone', () => {
+    expect(fitGoal(newGoal('cm', 'pace'), cms)).toMatchObject({ cmId: 'cm2' });
+    expect(fitGoal({ ...newGoal('cm', 'pace'), cmId: 'gone' } as never, cms)).toMatchObject({
+      cmId: 'cm2',
+    });
+  });
+
+  it('drops a running style or role the CM has no builds for', () => {
+    expect(
+      fitGoal({ kind: 'cm', cmId: 'cm2', runningStyle: 'front', role: 'runaway' }, cms),
+    ).toEqual({ kind: 'cm', cmId: 'cm2', runningStyle: 'pace', role: null });
+    expect(
+      fitGoal({ kind: 'cm', cmId: 'cm1', runningStyle: 'front', role: 'runaway' }, cms),
+    ).toEqual({ kind: 'cm', cmId: 'cm1', runningStyle: 'front', role: 'runaway' });
+    expect(
+      fitGoal({ kind: 'cm', cmId: 'cm2', runningStyle: 'late', role: 'debuffer' }, cms),
+    ).toEqual({ kind: 'cm', cmId: 'cm2', runningStyle: 'late', role: 'debuffer' });
+  });
+
+  it('leaves other goals and an empty CM list alone', () => {
+    const own = newGoal('own', 'pace');
+    expect(fitGoal(own, cms)).toBe(own);
+    const cm = newGoal('cm', 'pace');
+    expect(fitGoal(cm, [])).toBe(cm);
   });
 });

@@ -6,7 +6,14 @@
  */
 
 import { ApiError, getChecked, postChecked, type RequestOptions } from './api';
-import { MAX_STARS, STATS, type CardPool, type RunningStyle, type Stat } from './card-pool';
+import {
+  MAX_STARS,
+  RUNNING_STYLES,
+  STATS,
+  type CardPool,
+  type RunningStyle,
+  type Stat,
+} from './card-pool';
 import { checkCollection, type Collection } from './collection';
 import { t } from './i18n';
 import { describeError, type ErrorMessage } from './states';
@@ -353,6 +360,54 @@ export interface CmChoice {
   /** The day its data was captured up to, `YYYY-MM-DD`. */
   window: string;
   styles: CmStyle[];
+}
+
+/** The statline a new "own stats" goal starts from. */
+export const DEFAULT_OWN_STATS: Record<Stat, number> = {
+  speed: 1200,
+  stamina: 800,
+  power: 1000,
+  guts: 400,
+  wit: 800,
+};
+
+/** A fresh goal of `kind`, keeping the running style already picked. */
+export function newGoal(kind: Goal['kind'], runningStyle: RunningStyle): Goal {
+  switch (kind) {
+    case 'cm':
+      return { kind, cmId: null, runningStyle, role: null };
+    case 'team-trials':
+      return { kind, race: 'medium', runningStyle };
+    case 'own':
+      return {
+        kind,
+        stats: { ...DEFAULT_OWN_STATS },
+        runningStyle,
+        distance: 'medium',
+        surface: 'turf',
+      };
+  }
+}
+
+/**
+ * A CM goal fitted to the CMs on offer: an unknown or unpicked CM becomes the newest, and a running
+ * style or role the CM has no builds for gives way. Other goals are returned as they are.
+ */
+export function fitGoal(goal: Goal, cms: CmChoice[]): Goal {
+  if (goal.kind !== 'cm') return goal;
+  const cm = cms.find((c) => c.cmId === goal.cmId) ?? cms[0];
+  if (!cm) return goal;
+  const styles = RUNNING_STYLES.filter((s) => cm.styles.includes(s));
+  const first = styles[0];
+  const runningStyle =
+    first === undefined || styles.includes(goal.runningStyle) ? goal.runningStyle : first;
+  const role =
+    goal.role !== null &&
+    cm.styles.includes(goal.role) &&
+    (goal.role !== 'runaway' || runningStyle === 'front')
+      ? goal.role
+      : null;
+  return { kind: 'cm', cmId: cm.cmId, runningStyle, role };
 }
 
 const CM_STYLES: readonly string[] = ['front', 'pace', 'late', 'end', 'runaway', 'debuffer'];

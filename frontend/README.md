@@ -682,11 +682,24 @@ Only these fields are read; the rest of each file (player IDs, race results, tit
 
 Veterans are stripped to those fields as they're read (`readVeterans`): race results, titles, epithets, memos, player IDs and everything else are dropped before anything is stored. They're kept in `sessionStorage` under `uma-stable-match:deck-veterans`, so they're gone when the browser session ends, and never saved with the collection or to the account; trained umas an older version kept under `uma-stable-match:deck-trained` are forgotten. A veteran missing one of the whole-number fields above makes the file `incomplete`. A file that isn't JSON, isn't in UmaDump's format, or has a card without `extra_data.level` (every owned card has one) loads nothing, and the page names the file and asks for it to be saved again.
 
+### Setup and deck page
+
+`/deck-planner/setup` (`DeckSetupPage.svelte`) is where a player plans a deck. It isn't in the navbar yet, and with the Deck Planner off it shows only "The Deck Planner isn't available yet." So far it sets up the trainee and what she's training for; parents and the deck itself come later.
+
+- **Layout.** A sticky glass sidebar the height of the screen holds the family tree: grandparents, parents, then the trainee, pictures only. The parent and grandparent places are empty for now. Beside it, a glass bar holds **Training for** (a button naming the goal, which opens a popover) and the **Scenario** (the card pool's `scenarios`). Under the bar, **Before building** lists what the setup still needs and what's wrong with it, or says it's ready. Below 900px the sidebar sits above the rest and stops sticking.
+- **Trainee.** Selecting the trainee's picture opens `TraineePicker.svelte`: a searchable grid of every outfit, the player's own first. Picking one sets her stars to the collection's (the account's when signed in, otherwise the session's; `readPlayerCollection` in `saved-collection.ts`), or her starting stars if she isn't owned. A stars stepper under her picture goes from her starting stars to 5★.
+- **Training for** (`DeckGoal.svelte`): **Champions Meeting**, **Team Trials** or **My own stats**, then the goal's inputs. Switching goals keeps each one's last inputs for the visit.
+  - **Champions Meeting:** the CM (`fetchCms()`, newest first and picked by default), with its conditions and the day its builds go up to, the running style and an optional role (Ace, Runaway, Debuffer). Styles and roles the CM has no builds for are disabled, and a runaway must be a front runner (`fitGoal`).
+  - **Team Trials:** her race (Sprint, Mile, Medium, Long, Dirt) and running style. It can't be sent yet, and the popover and **Before building** say so.
+  - **My own stats:** five stats (0 to 2000), distance, surface and running style.
+- **Kept** in `sessionStorage` as the setup (`saveSetup` on every change), so a reload or a visit to My Collection keeps it.
+- **Words.** `deck-setup-text.ts` words each missing piece (`gapText`) and each setup problem (`problemText`), naming parents as "Parent 1" and grandparents as "Parent 1's grandparent 2".
+
 ### Deck setup
 
-`src/lib/deck-setup.ts` holds what the setup and deck page will ask for; the page itself isn't built yet.
+`src/lib/deck-setup.ts` holds what the setup and deck page asks for.
 
-- **The setup** (`DeckSetup`): the trainee's outfit and stars, the scenario, what she's training for, and up to two parents, each with up to two grandparents and the veteran it came from, if any. The goal is a CM (the CM, running style and an optional role: runaway, front runners only, or debuffer), Team Trials (race and running style) or her own stats (a statline, running style, distance and surface). It's kept in `sessionStorage` under `uma-stable-match:deck-setup`, like the veterans it's picked from, and forgotten on sign-out with the rest (`forgetDeckPlannerSession`). A setup that can't be read starts over.
+- **The setup** (`DeckSetup`): the trainee's outfit and stars, the scenario, what she's training for (`newGoal` starts each kind, own stats from `DEFAULT_OWN_STATS`), and up to two parents, each with up to two grandparents and the veteran it came from, if any. The goal is a CM (the CM, running style and an optional role: runaway, front runners only, or debuffer), Team Trials (race and running style) or her own stats (a statline, running style, distance and surface). It's kept in `sessionStorage` under `uma-stable-match:deck-setup`, like the veterans it's picked from, and forgotten on sign-out with the rest (`forgetDeckPlannerSession`). A setup that can't be read starts over.
 - **The request** (`deckRequest`): the setup and the collection in the deck request's format, or what's still missing (`trainee`, `scenario`, `cm`, or `team-trials`, which can't be built for yet) and what's wrong. Collection entries the card pool doesn't accept are left out, as on the collection page.
 - **Checks** (`setupProblems`), against the card pool, so a request the server would turn away is never sent. They are the server's rules, each a `kind` the page words:
   - the trainee is in the pool, with stars from her outfit's starting stars to 5 (`unknown-trainee`, `bad-stars`); the scenario is in the pool (`unknown-scenario`); a runaway is a front runner (`runaway-style`); her own stats are whole numbers from 0 to 2000 (`stat-out-of-range`);

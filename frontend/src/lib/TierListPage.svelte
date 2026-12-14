@@ -10,15 +10,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
-  import { loadAccount } from './account.svelte';
-  import { ApiError } from './api';
   import { fetchCardPool, type CardPool } from './card-pool';
-  import {
-    checkCollection,
-    loadCollection,
-    sessionStorageOrNone,
-    type Collection,
-  } from './collection';
   import { deckPlanner } from './deck-planner.svelte';
   import { applyFeatures } from './features';
   import { t } from './i18n';
@@ -27,7 +19,7 @@
   import ReleaseNotes from './ReleaseNotes.svelte';
   import { hasUnseenRelease, markReleaseSeen, RELEASES } from './releases';
   import { DECK_TIERS_PATH } from './route';
-  import { fetchSavedCollection } from './saved-collection';
+  import { readPlayerCollection } from './saved-collection';
   import SiteFooter from './SiteFooter.svelte';
   import {
     fetchTierList,
@@ -80,7 +72,7 @@
             ? { phase: 'ready', pool, tiers }
             : { phase: 'missing' };
         if (pool) {
-          void readCollection(pool, options.signal).then((found) => {
+          void readPlayerCollection(pool, options.signal).then((found) => {
             owned = ownedLimitBreaks(found);
           });
         }
@@ -91,25 +83,6 @@
         }
       },
     );
-  }
-
-  /**
-   * The player's collection: the account's when signed in and saved there, otherwise the one kept
-   * for this browser session. Empty if it can't be read; the poster works without it.
-   */
-  async function readCollection(pool: CardPool, signal: AbortSignal): Promise<Collection> {
-    const session = () => checkCollection(loadCollection(sessionStorageOrNone()), pool).collection;
-    try {
-      if (await loadAccount()) {
-        const saved = await fetchSavedCollection({ signal });
-        // Nothing saved yet: My Collection saves the session's copy on the next visit.
-        return saved ? checkCollection(saved.collection, pool).collection : session();
-      }
-      return session();
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) return session();
-      return { cards: [], outfits: [] };
-    }
   }
 
   function keepView(view: TierView) {

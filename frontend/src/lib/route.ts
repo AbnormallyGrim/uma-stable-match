@@ -195,3 +195,11 @@ export const DECK_TIERS_PATH = '/deck-planner/tiers';
 export function isDeckTiersRoute(pathname: string): boolean {
   return pathname === DECK_TIERS_PATH || pathname === `${DECK_TIERS_PATH}/`;
 }
+
+/** The address of the Deck Planner's setup and deck page, where a player plans a deck. */
+export const DECK_SETUP_PATH = '/deck-planner/setup';
+
+/** Whether `pathname` is the Deck Planner's setup and deck page. */
+export function isDeckSetupRoute(pathname: string): boolean {
+  return pathname === DECK_SETUP_PATH || pathname === `${DECK_SETUP_PATH}/`;
+}

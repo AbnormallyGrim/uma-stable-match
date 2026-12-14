@@ -1112,4 +1112,85 @@ export const ja: Catalog = {
   'deck.build.error.timeout.title': 'デッキの作成に時間がかかりすぎました',
   'deck.build.error.unavailable.title': 'デッキプランナーを利用できません',
   'deck.build.error.unavailable.detail': 'しばらくしてからもう一度お試しください。',
+  'deck.setup.title': 'デッキを組む · デッキプランナー',
+  'deck.setup.heading': 'デッキを組む',
+  'deck.setup.lineage': '育成ウマ娘と継承元',
+  'deck.setup.trainee.pick': '育成ウマ娘を選ぶ',
+  'deck.setup.trainee.change': ({ name }: { name: string }) => `${name}:育成ウマ娘を変更`,
+  'deck.setup.picker.about': '所持しているウマ娘が先に、その星の数で表示されます。',
+  'deck.setup.bar': '育成の目標',
+  'deck.setup.trainingFor': '目標',
+  'deck.setup.scenario': 'シナリオ',
+  'deck.setup.scenario.pick': '選択…',
+  'deck.goal.cm': 'チャンピオンズミーティング',
+  'deck.goal.team-trials': 'チーム競技場',
+  'deck.goal.own': '自分で決めたステータス',
+  'deck.setup.goalChoice': '目標',
+  'deck.setup.cm.loading': 'チャンピオンズミーティングを読み込み中…',
+  'deck.setup.cm.error': 'チャンピオンズミーティングを読み込めませんでした。',
+  'deck.setup.cm.none': 'チャンピオンズミーティングはまだありません。',
+  'deck.setup.cm.choose': 'チャンピオンズミーティングを選択',
+  'deck.setup.cm.about': ({ conditions, window }: { conditions: string; window: string }) =>
+    `${conditions} · ${window}までの上位構成`,
+  'deck.setup.role': '役割',
+  'deck.setup.optional': '任意',
+  'deck.setup.role.ace': 'エース',
+  'deck.setup.role.runaway': '大逃げ',
+  'deck.setup.role.debuffer': 'デバフ',
+  'deck.setup.role.frontOnly': '逃げのみ',
+  'deck.setup.role.noData': 'このチャンピオンズミーティングにはこの役割の構成がありません',
+  'deck.setup.style.noData': 'このチャンピオンズミーティングにはこの脚質の構成がありません',
+  'deck.setup.race': '出走距離',
+  'deck.race.sprint': '短距離',
+  'deck.race.mile': 'マイル',
+  'deck.race.medium': '中距離',
+  'deck.race.long': '長距離',
+  'deck.race.dirt': 'ダート',
+  'deck.distance.short': '短距離',
+  'deck.distance.mile': 'マイル',
+  'deck.distance.medium': '中距離',
+  'deck.distance.long': '長距離',
+  'deck.setup.distance': '距離',
+  'deck.setup.surface': 'バ場',
+  'deck.surface.turf': '芝',
+  'deck.surface.dirt': 'ダート',
+  'deck.setup.stats': '目標ステータス',
+  'deck.setup.teamTrialsSoon':
+    'チーム競技場向けのデッキはまだ組めません。距離と脚質は組めるようになるまで保存されます。',
+  'deck.setup.status': '組む前に',
+  'deck.setup.ready': 'デッキを組む準備ができました。',
+  'deck.setup.buildSoon': 'デッキを組む機能は次に追加されます。',
+  'deck.setup.gap.trainee': '育成ウマ娘を選んでください。',
+  'deck.setup.gap.scenario': 'シナリオを選んでください。',
+  'deck.setup.gap.cm': 'チャンピオンズミーティングを選んでください。',
+  'deck.setup.gap.team-trials': 'チーム競技場向けのデッキはまだ組めません。',
+  'deck.setup.who.parent': ({ n }: { n: number }) => `継承元${n}`,
+  'deck.setup.who.grandparent': ({ n, g }: { n: number; g: number }) => `継承元${n}の親${g}`,
+  'deck.setup.problem.unknown-trainee':
+    'この育成ウマ娘はカード一覧にありません。選び直してください。',
+  'deck.setup.problem.bad-stars': ({ min }: { min: number }) =>
+    `星の数は${min}★から5★にしてください。`,
+  'deck.setup.problem.unknown-scenario':
+    'このシナリオは選べなくなりました。別のシナリオを選んでください。',
+  'deck.setup.problem.runaway-style': '大逃げは逃げの脚質でなければなりません。',
+  'deck.setup.problem.stat-out-of-range': ({ stat }: { stat: string }) =>
+    `${stat}は0から2000の整数にしてください。`,
+  'deck.setup.problem.parent-is-trainee': ({ who }: { who: string }) =>
+    `${who}が育成ウマ娘と同じウマ娘です。`,
+  'deck.setup.problem.same-parents': ({ who }: { who: string }) =>
+    `${who}がもう一方の継承元と同じウマ娘です。`,
+  'deck.setup.problem.unknown-uma': ({ who }: { who: string }) =>
+    `${who}はカード一覧にありません。`,
+  'deck.setup.problem.unknown-spark': ({ who }: { who: string }) =>
+    `${who}にカード一覧にない因子があります。`,
+  'deck.setup.problem.repeated-spark': ({ who, spark }: { who: string; spark: string }) =>
+    `${who}に「${spark}」の因子が複数あります。`,
+  'deck.setup.problem.not-own-unique': ({ who, spark }: { who: string; spark: string }) =>
+    `${who}が持てる固有スキルの因子は自分のものだけです(${spark})。`,
+  'deck.setup.problem.too-many.stat': ({ who }: { who: string }) =>
+    `${who}に青因子が複数あります。`,
+  'deck.setup.problem.too-many.aptitude': ({ who }: { who: string }) =>
+    `${who}に赤因子が複数あります。`,
+  'deck.setup.problem.too-many.unique_skill': ({ who }: { who: string }) =>
+    `${who}に固有スキルの因子が複数あります。`,
 };

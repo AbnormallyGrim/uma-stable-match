@@ -103,6 +103,11 @@ const SAMPLE = {
   to: 'LB2',
   type: 'Speed',
   stats: 'Speed 1200',
+  conditions: 'Firm, sunny',
+  window: '2026-01-01',
+  who: 'Parent 1',
+  spark: 'Speed',
+  g: 2,
 } as never;
 
 function text(message: unknown): string {
